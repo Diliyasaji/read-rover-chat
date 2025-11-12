@@ -23,15 +23,31 @@ class ChatState(TypedDict):
     answer: str
 
 def node_retrieve(state: ChatState):
-    col = get_collection("readrover-knowledge")
-    qv = embed_texts([state["query"]])[0]
-    res = col.query(query_embeddings=[qv], n_results=5)
-    docs = res.get("documents", [[]])[0]
-    metas = res.get("metadatas", [[]])[0]
-    context = "\n\n".join(
-        f"[{m.get('source', 'doc')}#{m.get('chunk', 0)}] {d}" for d, m in zip(docs, metas)
-    )
-    return {"context": context}
+    try:
+        col = get_collection("readrover-books")
+        qv = embed_texts([state["query"]])[0]
+        res = col.query(query_embeddings=[qv], n_results=5)
+        
+        # Safe access to documents and metadatas with proper error handling
+        docs = res.get("documents", [[]])
+        metas = res.get("metadatas", [[]])
+        
+        # Check if we have any results
+        if not docs or not docs[0]:
+            context = "No relevant documents found in the knowledge base."
+        else:
+            docs_list = docs[0] if isinstance(docs[0], list) else docs
+            metas_list = metas[0] if isinstance(metas[0], list) else metas
+            
+            context = "\n\n".join(
+                f"[{m.get('source', 'doc') if m else 'doc'}#{m.get('chunk', 0) if m else 0}] {d}" 
+                for d, m in zip(docs_list, metas_list)
+            )
+        
+        return {"context": context}
+    except Exception as e:
+        print(f"Error in node_retrieve: {e}")
+        return {"context": f"Error retrieving context: {str(e)}"}
 
 def node_generate(state: ChatState):
     system_prompt = "You are a helpful library assistant. Use only the provided context to answer."
@@ -43,6 +59,38 @@ def node_generate(state: ChatState):
         temperature=0.4,
     )
     return {"answer": resp.choices[0].message.content}
+
+def node_generate_stream(state: ChatState):
+    """Generator function for streaming responses"""
+    try:
+        print("Starting node_generate_stream")
+        system_prompt = "You are a helpful library assistant. Use only the provided context to answer."
+        user_prompt = f"Question: {state['query']}\n\nContext:\n{state['context']}"
+        
+        print(f"System prompt: {system_prompt[:50]}...")
+        print(f"User prompt length: {len(user_prompt)}")
+        
+        stream = client.chat.completions.create(
+            model=CHAT_MODEL,
+            messages=[{"role": "system", "content": system_prompt},
+                      {"role": "user", "content": user_prompt}],
+            temperature=0.4,
+            stream=True
+        )
+        
+        print("Created stream, starting to iterate...")
+        chunk_count = 0
+        for chunk in stream:
+            chunk_count += 1
+            print(f"Processing chunk {chunk_count}: {chunk}")
+            if chunk.choices and len(chunk.choices) > 0 and chunk.choices[0].delta.content is not None:
+                yield chunk.choices[0].delta.content
+            else:
+                print(f"Skipping chunk {chunk_count} - no content")
+                
+    except Exception as e:
+        print(f"Error in node_generate_stream: {e}")
+        yield f"Error generating response: {str(e)}"
 
 def build_graph():
     g = StateGraph(ChatState)
@@ -57,3 +105,55 @@ graph = build_graph()
 
 def ask(query: str) -> str:
     return graph.invoke({"query": query, "context": "", "answer": ""})["answer"]
+
+def ask_stream(query: str):
+    """Stream-enabled version of ask function"""
+    try:
+        print(f"Starting ask_stream for query: {query}")
+        
+        # First get the context
+        col = get_collection("readrover-books")
+        print(f"Got collection: {col}")
+        
+        qv = embed_texts([query])[0]
+        print(f"Got embedding vector, length: {len(qv)}")
+        
+        res = col.query(query_embeddings=[qv], n_results=5)
+        print(f"ChromaDB query result keys: {res.keys()}")
+        print(f"Documents type: {type(res.get('documents'))}, length: {len(res.get('documents', []))}")
+        print(f"Metadatas type: {type(res.get('metadatas'))}, length: {len(res.get('metadatas', []))}")
+        
+        # Safe access to documents and metadatas
+        docs = res.get("documents", [[]])
+        metas = res.get("metadatas", [[]])
+        
+        print(f"docs: {docs}")
+        print(f"metas: {metas}")
+        
+        # Check if we have any results
+        if not docs or not docs[0]:
+            context = "No relevant documents found in the knowledge base."
+            print("No documents found")
+        else:
+            docs_list = docs[0] if isinstance(docs[0], list) else docs
+            metas_list = metas[0] if isinstance(metas[0], list) else metas
+            
+            print(f"docs_list length: {len(docs_list)}")
+            print(f"metas_list length: {len(metas_list)}")
+            
+            context = "\n\n".join(
+                f"[{m.get('source', 'doc') if m else 'doc'}#{m.get('chunk', 0) if m else 0}] {d}" 
+                for d, m in zip(docs_list, metas_list)
+            )
+            print(f"Generated context length: {len(context)}")
+        
+        # Create state for streaming
+        state = {"query": query, "context": context, "answer": ""}
+        print("About to start streaming...")
+        
+        # Stream the response
+        for chunk in node_generate_stream(state):
+            yield chunk
+            
+    except Exception as e:
+        yield f"Error processing query: {str(e)}"

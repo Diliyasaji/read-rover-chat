@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>ReadRover Chat WebSocket Test</title>
+    <style>
+        body { font-family: Arial, sans-serif; padding: 20px; }
+        #chat-container { max-width: 800px; margin: 0 auto; }
+        #messages { 
+            border: 1px solid #ccc; 
+            height: 400px; 
+            overflow-y: auto; 
+            padding: 10px; 
+            margin-bottom: 10px;
+            background-color: #f9f9f9;
+        }
+        .message { margin-bottom: 10px; }
+        .user { color: #0066cc; font-weight: bold; }
+        .assistant { color: #009900; }
+        .error { color: #cc0000; }
+        .system { color: #666666; font-style: italic; }
+        #input-container { display: flex; gap: 10px; }
+        #queryInput { flex: 1; padding: 8px; }
+        #sendButton { padding: 8px 16px; }
+        #status { margin-top: 10px; font-style: italic; color: #666; }
+    </style>
+</head>
+<body>
+    <div id="chat-container">
+        <h1>ReadRover Chat - WebSocket Test</h1>
+        <div id="messages"></div>
+        <div id="input-container">
+            <input type="text" id="queryInput" placeholder="Ask a question about the books..." onkeypress="handleKeyPress(event)">
+            <button id="sendButton" onclick="sendMessage()">Send</button>
+        </div>
+        <div id="status">Disconnected</div>
+    </div>
+
+    <script>
+        let ws = null;
+        let currentResponse = '';
+
+        function connect() {
+            ws = new WebSocket('ws://localhost:8000/v1/chat/ws');
+            
+            ws.onopen = function(event) {
+                updateStatus('Connected');
+                addMessage('System', 'Connected to ReadRover Chat Service', 'system');
+            };
+            
+            ws.onmessage = function(event) {
+                const data = JSON.parse(event.data);
+                
+                switch(data.type) {
+                    case 'query_received':
+                        addMessage('System', `Processing: "${data.query}"`, 'system');
+                        currentResponse = '';
+                        break;
+                        
+                    case 'chunk':
+                        if (currentResponse === '') {
+                            // First chunk - create a new message
+                            addMessage('Assistant', data.content, 'assistant', 'current-response');
+                        } else {
+                            // Update existing message
+                            updateCurrentResponse(data.full_response);
+                        }
+                        currentResponse = data.full_response;
+                        break;
+                        
+                    case 'complete':
+                        addMessage('System', 'Response complete', 'system');
+                        break;
+                        
+                    case 'error':
+                        addMessage('Error', data.message, 'error');
+                        break;
+                }
+            };
+            
+            ws.onclose = function(event) {
+                updateStatus('Disconnected');
+                addMessage('System', 'Disconnected from server', 'system');
+            };
+            
+            ws.onerror = function(error) {
+                updateStatus('Error');
+                addMessage('Error', 'WebSocket error occurred', 'error');
+            };
+        }
+
+        function sendMessage() {
+            const input = document.getElementById('queryInput');
+            const query = input.value.trim();
+            
+            if (!query) return;
+            if (!ws || ws.readyState !== WebSocket.OPEN) {
+                addMessage('Error', 'Not connected to server', 'error');
+                return;
+            }
+            
+            addMessage('You', query, 'user');
+            
+            ws.send(JSON.stringify({
+                query: query
+            }));
+            
+            input.value = '';
+        }
+
+        function addMessage(sender, content, className, id = null) {
+            const messages = document.getElementById('messages');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = 'message';
+            if (id) messageDiv.id = id;
+            
+            messageDiv.innerHTML = `<span class="${className}"><strong>${sender}:</strong> ${content}</span>`;
+            messages.appendChild(messageDiv);
+            messages.scrollTop = messages.scrollHeight;
+        }
+
+        function updateCurrentResponse(content) {
+            const currentMsg = document.getElementById('current-response');
+            if (currentMsg) {
+                currentMsg.innerHTML = `<span class="assistant"><strong>Assistant:</strong> ${content}</span>`;
+            }
+        }
+
+        function updateStatus(status) {
+            document.getElementById('status').textContent = `Status: ${status}`;
+        }
+
+        function handleKeyPress(event) {
+            if (event.key === 'Enter') {
+                sendMessage();
+            }
+        }
+
+        // Connect on page load
+        window.onload = function() {
+            connect();
+        };
+
+        // Reconnect button (optional)
+        function reconnect() {
+            if (ws) {
+                ws.close();
+            }
+            connect();
+        }
+    </script>
+</body>
+</html>

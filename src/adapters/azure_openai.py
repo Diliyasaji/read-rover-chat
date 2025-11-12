@@ -12,5 +12,13 @@ _client = AzureOpenAI(
 _EMBED_MODEL = os.environ["AZURE_OPENAI_EMBED_DEPLOYMENT"]
 
 def embed_texts(texts: list[str]) -> list[list[float]]:
-    resp = _client.embeddings.create(model=_EMBED_MODEL, input=texts)
-    return [d.embedding for d in resp.data]
+    try:
+        print(f"Embedding texts: {texts}")
+        resp = _client.embeddings.create(model=_EMBED_MODEL, input=texts)
+        print(f"Embedding response data count: {len(resp.data)}")
+        if not resp.data:
+            raise ValueError("No embedding data received from Azure OpenAI")
+        return [d.embedding for d in resp.data]
+    except Exception as e:
+        print(f"Error in embed_texts: {e}")
+        raise
