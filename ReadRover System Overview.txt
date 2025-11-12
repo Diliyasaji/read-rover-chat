@@ -1,0 +1,30 @@
+ReadRover – Library Book Reservation and Management System
+
+1. Overview
+ReadRover is a cloud-based platform that allows libraries to manage their books, users, and reservations efficiently. 
+It supports both physical and digital collections, providing a seamless experience for library members and administrators.
+
+2. User Roles
+- Member: Can browse the catalog, reserve books, view due dates, and renew borrowed items.
+- Librarian: Can add new books, approve reservations, and update inventory.
+- Administrator: Can manage users, generate reports, and monitor system analytics.
+
+3. Key Features
+- Book Search and Reservation: Users can search by title, author, or genre and reserve books directly.
+- Borrowing History: Members can view past and current loans with due dates and fine details.
+- Notifications: Automatic email reminders for reservation confirmations and overdue returns.
+- Analytics Dashboard: Real-time insights on popular books, user activity, and library usage trends.
+
+4. Technology Stack
+Frontend: React + TypeScript
+Backend: .NET 8 Web API with Azure SQL Database
+Authentication: Azure Active Directory (JWT)
+Infrastructure: Azure Static Web Apps, Service Bus, and Key Vault for secret management.
+AI Integration: Azure OpenAI (GPT-4o) for natural language search and recommendation insights.
+
+5. Future Enhancements
+- Integration with external e-book providers.
+- Personalized reading recommendations using AI.
+- Mobile app version for Android and iOS.
+
+End of Document.
