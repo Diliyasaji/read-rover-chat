@@ -7,32 +7,56 @@ from typing import TypedDict
 from langgraph.graph import StateGraph
 
 from adapters.vector_client import get_collection
-from adapters.azure_openai import embed_texts
-from openai import AzureOpenAI
+from adapters.azure_openai import embed_texts, check_guardrail, get_client, get_main_model, GuardrailException
 
-client = AzureOpenAI(
-    api_key=os.environ["AZURE_OPENAI_API_KEY"],
-    azure_endpoint=os.environ["AZURE_OPENAI_ENDPOINT"],
-    api_version=os.environ.get("AZURE_OPENAI_API_VERSION", "2024-05-01-preview"),
-)
-CHAT_MODEL = os.environ.get("AZURE_OPENAI_CHAT_DEPLOYMENT", "gpt-4o")
+client = get_client()
+CHAT_MODEL = get_main_model()
 
 class ChatState(TypedDict):
     query: str
     context: str
     answer: str
+    guardrail_passed: bool
+    guardrail_reason: str
+
+def node_guardrail(state: ChatState):
+    """First gate: Check query with GPT-4o-mini guardrail"""
+    try:
+        result = check_guardrail(state["query"])
+        
+        if not result["passed"]:
+            # Query blocked by guardrail
+            print(f"Query blocked: {result['reason']}")
+            return {
+                "guardrail_passed": False,
+                "guardrail_reason": result["reason"],
+                "answer": f"I apologize, but I cannot process this request. Reason: {result['reason']}"
+            }
+        
+        print(f"Query passed guardrail: {result['category']}")
+        return {
+            "guardrail_passed": True,
+            "guardrail_reason": result["reason"]
+        }
+    except Exception as e:
+        print(f" Guardrail check failed: {e}")
+        return {
+            "guardrail_passed": True,
+            "guardrail_reason": f"Guardrail error: {str(e)}"
+        }
 
 def node_retrieve(state: ChatState):
+    """Second step: Retrieve relevant context from vector DB (only if guardrail passed)"""
+    if not state.get("guardrail_passed", True):
+        return {} 
     try:
         col = get_collection("readrover-books")
         qv = embed_texts([state["query"]])[0]
         res = col.query(query_embeddings=[qv], n_results=5)
         
-        # Safe access to documents and metadatas with proper error handling
         docs = res.get("documents", [[]])
         metas = res.get("metadatas", [[]])
         
-        # Check if we have any results
         if not docs or not docs[0]:
             context = "No relevant documents found in the knowledge base."
         else:
@@ -50,8 +74,16 @@ def node_retrieve(state: ChatState):
         return {"context": f"Error retrieving context: {str(e)}"}
 
 def node_generate(state: ChatState):
-    system_prompt = "You are a helpful library assistant. Use only the provided context to answer."
+    """Third step: Generate answer with GPT-4o main model (only if guardrail passed)"""
+    if not state.get("guardrail_passed", True):
+        return {}  # Answer already set by guardrail
+    
+    system_prompt = """You are a helpful library assistant for ReadRover. 
+Use only the provided context to answer questions about books.
+Be friendly, concise, and helpful."""
+    
     user_prompt = f"Question: {state['query']}\n\nContext:\n{state['context']}"
+    
     resp = client.chat.completions.create(
         model=CHAT_MODEL,
         messages=[{"role": "system", "content": system_prompt},
@@ -61,10 +93,18 @@ def node_generate(state: ChatState):
     return {"answer": resp.choices[0].message.content}
 
 def node_generate_stream(state: ChatState):
-    """Generator function for streaming responses"""
+    """Generator function for streaming responses (only if guardrail passed)"""
+    if not state.get("guardrail_passed", True):
+        # If blocked, just yield the rejection message
+        yield state.get("answer", "Request blocked by content filter.")
+        return
+    
     try:
-        print("Starting node_generate_stream")
-        system_prompt = "You are a helpful library assistant. Use only the provided context to answer."
+        print("Starting node_generate_stream with GPT-4o")
+        system_prompt = """You are a helpful library assistant for ReadRover. 
+Use only the provided context to answer questions about books.
+Be friendly, concise, and helpful."""
+        
         user_prompt = f"Question: {state['query']}\n\nContext:\n{state['context']}"
         
         print(f"System prompt: {system_prompt[:50]}...")
@@ -82,78 +122,99 @@ def node_generate_stream(state: ChatState):
         chunk_count = 0
         for chunk in stream:
             chunk_count += 1
-            print(f"Processing chunk {chunk_count}: {chunk}")
             if chunk.choices and len(chunk.choices) > 0 and chunk.choices[0].delta.content is not None:
                 yield chunk.choices[0].delta.content
-            else:
-                print(f"Skipping chunk {chunk_count} - no content")
                 
     except Exception as e:
         print(f"Error in node_generate_stream: {e}")
         yield f"Error generating response: {str(e)}"
 
 def build_graph():
+    """Build LangGraph with guardrail as first gate"""
     g = StateGraph(ChatState)
+    
+    # Add nodes in order: guardrail -> retrieve -> generate
+    g.add_node("guardrail", node_guardrail)
     g.add_node("retrieve", node_retrieve)
     g.add_node("generate", node_generate)
+    
+    # Define edges
+    g.add_edge("guardrail", "retrieve")
     g.add_edge("retrieve", "generate")
-    g.set_entry_point("retrieve")
+    
+    # Start with guardrail check
+    g.set_entry_point("guardrail")
     g.set_finish_point("generate")
+    
     return g.compile()
 
 graph = build_graph()
 
 def ask(query: str) -> str:
-    return graph.invoke({"query": query, "context": "", "answer": ""})["answer"]
+    """Ask a question through the full pipeline with guardrail"""
+    result = graph.invoke({
+        "query": query, 
+        "context": "", 
+        "answer": "",
+        "guardrail_passed": True,
+        "guardrail_reason": ""
+    })
+    return result["answer"]
 
 def ask_stream(query: str):
-    """Stream-enabled version of ask function"""
+    """Stream-enabled version with guardrail check first"""
     try:
-        print(f"Starting ask_stream for query: {query}")
+        print(f"🚀 Starting ask_stream for query: {query}")
         
-        # First get the context
+        # Step 1: Guardrail check with GPT-4o-mini
+        print("🛡️ Step 1: Guardrail check...")
+        guardrail_result = check_guardrail(query)
+        
+        if not guardrail_result["passed"]:
+            print(f"🚫 Query blocked by guardrail: {guardrail_result['reason']}")
+            yield f"I apologize, but I cannot process this request. "
+            yield f"Reason: {guardrail_result['reason']}"
+            return
+        
+        print(f"✅ Guardrail passed: {guardrail_result['category']}")
+        
+        # Step 2: Retrieve context
+        print("📚 Step 2: Retrieving context from ChromaDB...")
         col = get_collection("readrover-books")
-        print(f"Got collection: {col}")
-        
         qv = embed_texts([query])[0]
-        print(f"Got embedding vector, length: {len(qv)}")
-        
         res = col.query(query_embeddings=[qv], n_results=5)
-        print(f"ChromaDB query result keys: {res.keys()}")
-        print(f"Documents type: {type(res.get('documents'))}, length: {len(res.get('documents', []))}")
-        print(f"Metadatas type: {type(res.get('metadatas'))}, length: {len(res.get('metadatas', []))}")
         
         # Safe access to documents and metadatas
         docs = res.get("documents", [[]])
         metas = res.get("metadatas", [[]])
         
-        print(f"docs: {docs}")
-        print(f"metas: {metas}")
-        
-        # Check if we have any results
         if not docs or not docs[0]:
             context = "No relevant documents found in the knowledge base."
-            print("No documents found")
+            print("⚠️ No documents found")
         else:
             docs_list = docs[0] if isinstance(docs[0], list) else docs
             metas_list = metas[0] if isinstance(metas[0], list) else metas
-            
-            print(f"docs_list length: {len(docs_list)}")
-            print(f"metas_list length: {len(metas_list)}")
             
             context = "\n\n".join(
                 f"[{m.get('source', 'doc') if m else 'doc'}#{m.get('chunk', 0) if m else 0}] {d}" 
                 for d, m in zip(docs_list, metas_list)
             )
-            print(f"Generated context length: {len(context)}")
+            print(f"✅ Retrieved context: {len(context)} characters")
         
-        # Create state for streaming
-        state = {"query": query, "context": context, "answer": ""}
-        print("About to start streaming...")
+        # Step 3: Generate answer with GPT-4o (streaming)
+        print("🤖 Step 3: Generating answer with GPT-4o...")
+        state = {
+            "query": query, 
+            "context": context, 
+            "answer": "",
+            "guardrail_passed": True,
+            "guardrail_reason": guardrail_result["reason"]
+        }
         
         # Stream the response
         for chunk in node_generate_stream(state):
             yield chunk
             
     except Exception as e:
+        print(f"❌ Error in ask_stream: {e}")
         yield f"Error processing query: {str(e)}"

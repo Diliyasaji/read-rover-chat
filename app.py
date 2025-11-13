@@ -14,7 +14,6 @@ app = FastAPI(title="ReadRover Chat Service", description="WebSocket-enabled RAG
 app.include_router(health_router, prefix="/v1")
 app.include_router(chat_router, prefix="/v1")
 
-# Debug: Print all routes on startup
 @app.on_event("startup")
 async def startup_event():
     print("🚀 ReadRover Chat Service Started!")
