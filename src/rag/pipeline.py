@@ -2,6 +2,15 @@
 import os, sys
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
+# Enable debug logging by setting environment variable: DEBUG_RAG=true
+DEBUG_RAG = os.environ.get("DEBUG_RAG", "false").lower() == "true"
+
+def debug_print(*args, **kwargs):
+    """Print debug information only if DEBUG_RAG is enabled"""
+    if DEBUG_RAG:
+        print("[DEBUG]", *args, **kwargs)
+
+from typing import TypedDict
 from langgraph.graph import StateGraph
 
 from src.adapters.vector_client import get_collection
@@ -61,19 +70,31 @@ def retrieve_books(query: str, k: int = 5):
         return ""
 
 def node_retrieve(state: ChatState):
-    q = state["query"]
-
-    docs_context = retrieve_docs(q)
-    books_context = retrieve_books(q)
-
-    combined = (
-        "### Knowledge Base ###\n" + docs_context +
-        "\n\n### Books ###\n" + books_context
-    )
-
-    return {"context": combined}
-
-
+    try:
+        col = get_collection("readrover-books")
+        qv = embed_texts([state["query"]])[0]
+        res = col.query(query_embeddings=[qv], n_results=5)
+        
+        # Safe access to documents and metadatas with proper error handling
+        docs = res.get("documents", [[]])
+        metas = res.get("metadatas", [[]])
+        
+        # Check if we have any results
+        if not docs or not docs[0]:
+            context = "No relevant documents found in the knowledge base."
+        else:
+            docs_list = docs[0] if isinstance(docs[0], list) else docs
+            metas_list = metas[0] if isinstance(metas[0], list) else metas
+            
+            context = "\n\n".join(
+                f"[{m.get('source', 'doc') if m else 'doc'}#{m.get('chunk', 0) if m else 0}] {d}" 
+                for d, m in zip(docs_list, metas_list)
+            )
+        
+        return {"context": context}
+    except Exception as e:
+        debug_print(f"Error in node_retrieve: {e}")
+        return {"context": f"Error retrieving context: {str(e)}"}
 
 def node_generate(state: ChatState):
     """Generate answer using Azure OpenAI."""
@@ -99,6 +120,50 @@ def node_generate(state: ChatState):
         return {"answer": "I apologize, but I'm having trouble generating a response right now."}
 
 
+def node_generate_stream(state: ChatState):
+    """Generator function for streaming responses"""
+    try:
+        system_prompt = "You are a helpful library assistant. Use only the provided context to answer."
+        user_prompt = f"Question: {state['query']}\n\nContext:\n{state['context']}"
+        
+        stream = client.chat.completions.create(
+            model=CHAT_MODEL,
+            messages=[{"role": "system", "content": system_prompt},
+                      {"role": "user", "content": user_prompt}],
+            temperature=0.4,
+            stream=True
+        )
+        
+        for chunk in stream:
+            if chunk.choices and len(chunk.choices) > 0 and chunk.choices[0].delta.content is not None:
+                yield chunk.choices[0].delta.content
+                
+    except Exception as e:
+        debug_print(f"Error in node_generate_stream: {e}")
+        yield f"Error generating response: {str(e)}"
+
+def node_generate_stream(state: ChatState):
+    """Generator function for streaming responses"""
+    try:
+        system_prompt = "You are a helpful library assistant. Use only the provided context to answer."
+        user_prompt = f"Question: {state['query']}\n\nContext:\n{state['context']}"
+        
+        stream = client.chat.completions.create(
+            model=CHAT_MODEL,
+            messages=[{"role": "system", "content": system_prompt},
+                      {"role": "user", "content": user_prompt}],
+            temperature=0.4,
+            stream=True
+        )
+        
+        for chunk in stream:
+            if chunk.choices and len(chunk.choices) > 0 and chunk.choices[0].delta.content is not None:
+                yield chunk.choices[0].delta.content
+                
+    except Exception as e:
+        debug_print(f"Error in node_generate_stream: {e}")
+        yield f"Error generating response: {str(e)}"
+
 def build_graph():
     g = StateGraph(ChatState)
 
@@ -117,6 +182,38 @@ graph = build_graph()
 
 
 def ask(query: str) -> str:
-    """Run RAG independently."""
-    result = graph.invoke({"query": query, "context": "", "answer": ""})
-    return result["answer"]
+    return graph.invoke({"query": query, "context": "", "answer": ""})["answer"]
+
+def ask_stream(query: str):
+    """Stream-enabled version of ask function"""
+    try:
+        # Get the context from vector database
+        col = get_collection("readrover-books")
+        qv = embed_texts([query])[0]
+        res = col.query(query_embeddings=[qv], n_results=5)
+        
+        # Safe access to documents and metadatas
+        docs = res.get("documents", [[]])
+        metas = res.get("metadatas", [[]])
+        
+        # Check if we have any results
+        if not docs or not docs[0]:
+            context = "No relevant documents found in the knowledge base."
+        else:
+            docs_list = docs[0] if isinstance(docs[0], list) else docs
+            metas_list = metas[0] if isinstance(metas[0], list) else metas
+            
+            context = "\n\n".join(
+                f"[{m.get('source', 'doc') if m else 'doc'}#{m.get('chunk', 0) if m else 0}] {d}" 
+                for d, m in zip(docs_list, metas_list)
+            )
+        
+        # Create state for streaming
+        state = {"query": query, "context": context, "answer": ""}
+        
+        # Stream the response
+        for chunk in node_generate_stream(state):
+            yield chunk
+            
+    except Exception as e:
+        yield f"Error processing query: {str(e)}"
