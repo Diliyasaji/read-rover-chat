@@ -1,48 +1,103 @@
-# src/rag/pipeline.py
+"""RAG pipeline implementation using LangGraph."""
 import os, sys
-# make sure imports like `from adapters...` work when called from scripts/*
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
 from typing import TypedDict
 from langgraph.graph import StateGraph
 
-from adapters.vector_client import get_collection
-from adapters.azure_openai import embed_texts
-from openai import AzureOpenAI
+from src.adapters.vector_client import get_collection
+from src.adapters.azure_openai import get_azure_client
+from src.core.config import settings
+from src.core.logger import get_logger
 
-client = AzureOpenAI(
-    api_key=os.environ["AZURE_OPENAI_API_KEY"],
-    azure_endpoint=os.environ["AZURE_OPENAI_ENDPOINT"],
-    api_version=os.environ.get("AZURE_OPENAI_API_VERSION", "2024-05-01-preview"),
-)
-CHAT_MODEL = os.environ.get("AZURE_OPENAI_CHAT_DEPLOYMENT", "gpt-4o")
+logger = get_logger(__name__)
+azure_client = get_azure_client()
 
 class ChatState(TypedDict):
     query: str
     context: str
     answer: str
 
+def retrieve_docs(query: str, k: int = 5):
+    """Retrieve documents from knowledge base."""
+    try:
+        col = get_collection("readrover-knowledge")
+        qv = azure_client.embed_texts([query])[0]
+        res = col.query(query_embeddings=[qv], n_results=k)
+
+        docs = res.get("documents", [[]])[0]
+        metas = res.get("metadatas", [[]])[0]
+
+        formatted = []
+        for d, m in zip(docs, metas):
+            formatted.append(f"[DOC:{m.get('source', 'unknown')}:{m.get('chunk', 0)}]\n{d}")
+
+        logger.debug(f"Retrieved {len(formatted)} documents")
+        return "\n\n".join(formatted)
+    except Exception as e:
+        logger.error(f"Failed to retrieve documents: {e}")
+        return ""
+
+
+def retrieve_books(query: str, k: int = 5):
+    """Retrieve books from book collection."""
+    try:
+        col = get_collection("readrover-books")
+        qv = azure_client.embed_texts([query])[0]
+        res = col.query(query_embeddings=[qv], n_results=k)
+
+        docs = res.get("documents", [[]])[0]
+        metas = res.get("metadatas", [[]])[0]
+
+        formatted = []
+        for d, m in zip(docs, metas):
+            formatted.append(
+                f"[BOOK:{m.get('book_id')} | {m.get('title')} | {m.get('category')}]\n{d}"
+            )
+
+        logger.debug(f"Retrieved {len(formatted)} books")
+        return "\n\n".join(formatted)
+    except Exception as e:
+        logger.error(f"Failed to retrieve books: {e}")
+        return ""
+
 def node_retrieve(state: ChatState):
-    col = get_collection("readrover-knowledge")
-    qv = embed_texts([state["query"]])[0]
-    res = col.query(query_embeddings=[qv], n_results=5)
-    docs = res.get("documents", [[]])[0]
-    metas = res.get("metadatas", [[]])[0]
-    context = "\n\n".join(
-        f"[{m.get('source', 'doc')}#{m.get('chunk', 0)}] {d}" for d, m in zip(docs, metas)
+    q = state["query"]
+
+    docs_context = retrieve_docs(q)
+    books_context = retrieve_books(q)
+
+    combined = (
+        "### Knowledge Base ###\n" + docs_context +
+        "\n\n### Books ###\n" + books_context
     )
-    return {"context": context}
+
+    return {"context": combined}
+
 
 def node_generate(state: ChatState):
-    system_prompt = "You are a helpful library assistant. Use only the provided context to answer."
-    user_prompt = f"Question: {state['query']}\n\nContext:\n{state['context']}"
-    resp = client.chat.completions.create(
-        model=CHAT_MODEL,
-        messages=[{"role": "system", "content": system_prompt},
-                  {"role": "user", "content": user_prompt}],
-        temperature=0.4,
+    """Generate answer using Azure OpenAI."""
+    system_prompt = (
+        "You are ReadRover, a helpful library assistant.\n"
+        "Use ONLY the provided context to answer.\n"
+        "If recommending books, use the BOOK sections.\n"
     )
-    return {"answer": resp.choices[0].message.content}
+
+    user_prompt = f"Question: {state['query']}\n\nContext:\n{state['context']}"
+    
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt}
+    ]
+
+    try:
+        answer = azure_client.chat_completion(messages, temperature=settings.temperature)
+        logger.debug("Generated answer successfully")
+        return {"answer": answer}
+    except Exception as e:
+        logger.error(f"Failed to generate answer: {e}")
+        return {"answer": "I apologize, but I'm having trouble generating a response right now."}
+
 
 def build_graph():
     g = StateGraph(ChatState)
@@ -53,7 +108,9 @@ def build_graph():
     g.set_finish_point("generate")
     return g.compile()
 
+
 graph = build_graph()
+
 
 def ask(query: str) -> str:
     return graph.invoke({"query": query, "context": "", "answer": ""})["answer"]

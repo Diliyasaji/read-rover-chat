@@ -7,9 +7,9 @@ try:
     cur = conn.cursor()
     cur.execute("SELECT TOP (5) name FROM sys.tables;")
     rows = cur.fetchall()
-    print("✅ Connection successful! Tables:")
+    print(" Connection successful! Tables:")
     for r in rows:
         print("-", r[0])
     conn.close()
 except Exception as e:
-    print("❌ Connection failed:", repr(e))
+    print(" Connection failed:", repr(e))

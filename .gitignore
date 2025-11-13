@@ -15,3 +15,7 @@ Thumbs.db
 *.egg-info/
 dist/
 build/
+chroma/
+.env
+*.sqlite3
+*.bin

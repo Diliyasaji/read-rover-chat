@@ -5,7 +5,6 @@ from adapters.azure_openai import embed_texts
 
 COLL = "readrover-knowledge"
 
-# Check health first
 health = health_check()
 print("ChromaDB Health:", health)
 
