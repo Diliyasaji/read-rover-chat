@@ -13,7 +13,7 @@ from typing import TypedDict
 from langgraph.graph import StateGraph
 
 from src.adapters.vector_client import get_collection
-from src.adapters.azure_openai import get_azure_client
+from src.adapters.azure_openai import get_azure_client, embed_texts
 from src.core.config import settings
 from src.core.logger import get_logger
 
@@ -26,54 +26,6 @@ class ChatState(TypedDict):
     answer: str
     chat_history: list  # List of previous messages for context
 
-def retrieve_docs(query: str, k: int = 5):
-    try:
-        col = get_collection("readrover-knowledge")
-        qv = azure_client.embed_texts([query])[0]
-        res = col.query(query_embeddings=[qv], n_results=k)
-
-        docs = res.get("documents", [[]])[0]
-        metas = res.get("metadatas", [[]])[0]
-
-        formatted = []
-        for d, m in zip(docs, metas):
-            formatted.append(f"[DOC:{m.get('source', 'unknown')}:{m.get('chunk', 0)}]\n{d}")
-
-        logger.debug(f"Retrieved {len(formatted)} documents")
-        return "\n\n".join(formatted)
-    except Exception as e:
-        logger.error(f"Failed to retrieve documents: {e}")
-        return ""
-
-
-def retrieve_books(query: str, k: int = 5):
-    try:
-        col = get_collection("readrover-books")
-        qv = azure_client.embed_texts([query])[0]
-        res = col.query(query_embeddings=[qv], n_results=k)
-
-        docs = res.get("documents", [[]])[0]
-        metas = res.get("metadatas", [[]])[0]
-
-        formatted = []
-        for d, m in zip(docs, metas):
-            book_info = [f"BOOK:{m.get('book_id')}"]
-            
-            if m.get('title'):
-                book_info.append(f"Title: {m.get('title')}")
-            if m.get('author'):
-                book_info.append(f"Author: {m.get('author')}")
-            if m.get('category'):
-                book_info.append(f"Category: {m.get('category')}")
-            
-            header = "[" + " | ".join(book_info) + "]"
-            formatted.append(f"{header}\n{d}")
-
-        logger.debug(f"Retrieved {len(formatted)} books")
-        return "\n\n".join(formatted)
-    except Exception as e:
-        logger.error(f"Failed to retrieve books: {e}")
-        return ""
 
 def retrieve_docs(query: str, k: int = 5):
     try:
@@ -137,32 +89,6 @@ def node_retrieve(state: ChatState):
 
     return {"context": combined}
 
-    try:
-        col = get_collection("readrover-books")
-        qv = embed_texts([state["query"]])[0]
-        res = col.query(query_embeddings=[qv], n_results=5)
-        
-        # Safe access to documents and metadatas with proper error handling
-        docs = res.get("documents", [[]])
-        metas = res.get("metadatas", [[]])
-        
-        # Check if we have any results
-        if not docs or not docs[0]:
-            context = "No relevant documents found in the knowledge base."
-        else:
-            docs_list = docs[0] if isinstance(docs[0], list) else docs
-            metas_list = metas[0] if isinstance(metas[0], list) else metas
-            
-            context = "\n\n".join(
-                f"[{m.get('source', 'doc') if m else 'doc'}#{m.get('chunk', 0) if m else 0}] {d}" 
-                for d, m in zip(docs_list, metas_list)
-            )
-        
-        return {"context": context}
-    except Exception as e:
-        debug_print(f"Error in node_retrieve: {e}")
-        return {"context": f"Error retrieving context: {str(e)}"}
-
 def node_generate(state: ChatState):
     system_prompt = (
         "You are ReadRover, a helpful library assistant.\n"
@@ -208,42 +134,10 @@ def node_generate_stream(state: ChatState):
         user_prompt = f"Context from documents:\n{state['context']}\n\nQuestion: {state['query']}"
         messages.append({"role": "user", "content": user_prompt})
         
-        stream = client.chat.completions.create(
-            model=CHAT_MODEL,
+        stream = azure_client._client.chat.completions.create(
+            model=settings.azure_openai_chat_deployment,
             messages=messages,
-            temperature=0.4,
-            stream=True
-        )
-        
-        for chunk in stream:
-            if chunk.choices and len(chunk.choices) > 0 and chunk.choices[0].delta.content is not None:
-                yield chunk.choices[0].delta.content
-                
-    except Exception as e:
-        debug_print(f"Error in node_generate_stream: {e}")
-        yield f"Error generating response: {str(e)}"
-
-def node_generate_stream(state: ChatState):
-    """Generator function for streaming responses"""
-    try:
-        system_prompt = "You are a helpful library assistant. Use the provided context and chat history to give relevant, contextual answers."
-        
-        # Build conversation with history
-        messages = [{"role": "system", "content": system_prompt}]
-        
-        # Add chat history for context
-        chat_history = state.get('chat_history', [])
-        for msg in chat_history[-6:]:  # Keep last 6 messages (3 exchanges) for context
-            messages.append(msg)
-        
-        # Add current context and query
-        user_prompt = f"Context from documents:\n{state['context']}\n\nQuestion: {state['query']}"
-        messages.append({"role": "user", "content": user_prompt})
-        
-        stream = client.chat.completions.create(
-            model=CHAT_MODEL,
-            messages=messages,
-            temperature=0.4,
+            temperature=settings.temperature,
             stream=True
         )
         
