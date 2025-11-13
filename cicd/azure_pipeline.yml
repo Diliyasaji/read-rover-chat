@@ -1,0 +1,84 @@
+trigger:
+  branches:
+    include:
+      - dev
+variables:
+  pythonVersion: '3.13'
+  artifactName: 'chatbot-drop'
+  azureServiceConnection: 'bookreservationsystem'   # change this
+  appName: 'app-readrover-chatbot'                               # change this
+  resourceGroup: 'BookReservationAi_rg'                           # optional
+ 
+stages:
+- stage: Build
+  displayName: 'Build (Install dependencies and package)'
+  jobs:
+  - job: Build
+    pool:
+      vmImage: 'ubuntu-latest'
+    steps:
+    - task: UsePythonVersion@0
+      inputs:
+        versionSpec: '$(pythonVersion)'
+      displayName: 'Set up Python $(pythonVersion)'
+ 
+    - checkout: self
+ 
+    - script: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+      displayName: 'Install dependencies'
+ 
+    - task: ArchiveFiles@2
+      displayName: 'Create deployment zip'
+      inputs:
+        rootFolderOrFile: '$(System.DefaultWorkingDirectory)'
+        includeRootFolder: false
+        archiveType: 'zip'
+        archiveFile: '$(Build.ArtifactStagingDirectory)/$(artifactName).zip'
+        replaceExistingArchive: true
+ 
+    - publish: $(Build.ArtifactStagingDirectory)/$(artifactName).zip
+      artifact: $(artifactName)
+      displayName: 'Publish artifact'
+ 
+- stage: Deploy
+  displayName: 'Deploy to Azure App Service'
+  dependsOn: Build
+  jobs:
+  - deployment: DeployWeb
+    environment: 'production'
+    pool:
+      vmImage: 'ubuntu-latest'
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - download: current
+            artifact: $(artifactName)
+ 
+          - task: AzureWebApp@1
+            displayName: 'Deploy to Azure Web App'
+            inputs:
+              azureSubscription: '$(azureServiceConnection)'
+              appType: 'webAppLinux'
+              appName: '$(appName)'
+              package: '$(Pipeline.Workspace)/$(artifactName)/$(artifactName).zip'
+          - task: AzureAppServiceSettings@1
+            displayName: 'Configure startup command'
+            inputs:
+              azureSubscription: '$(azureServiceConnection)'
+              appName: '$(appName)'
+              appSettings: |
+                [
+                  {
+                    "name": "SCM_DO_BUILD_DURING_DEPLOYMENT",
+                    "value": "true",
+                    "slotSetting": false
+                  },
+                  {
+                    "name": "STARTUP_COMMAND",
+                    "value": "python -m uvicorn main:app --host 0.0.0.0 --port 8000",
+                    "slotSetting": false
+                  }
+                ]
