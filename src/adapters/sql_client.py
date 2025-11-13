@@ -4,7 +4,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-DRIVER = "{ODBC Driver 17 for SQL Server}" # exact string you saw in print(pyodbc.drivers())
+DRIVER = "{ODBC Driver 17 for SQL Server}" 
 
 def get_connection():
     server   = os.environ.get("SQL_SERVER", "").strip()

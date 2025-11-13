@@ -38,6 +38,7 @@
     <script>
         let ws = null;
         let currentResponse = '';
+        let messageCounter = 0;
 
         function connect() {
             ws = new WebSocket('ws://localhost:8000/v1/chat/ws');
@@ -51,24 +52,37 @@
                 const data = JSON.parse(event.data);
                 
                 switch(data.type) {
+                    case 'session_started':
+                        addMessage('System', `🧠 ${data.message}`, 'system');
+                        updateStatus(`Connected (Session: ${data.session_id.substring(0,8)}...)`);
+                        break;
+                        
                     case 'query_received':
                         addMessage('System', `Processing: "${data.query}"`, 'system');
                         currentResponse = '';
+                        // Create unique ID for this response
+                        messageCounter++;
                         break;
                         
                     case 'chunk':
-                        if (currentResponse === '') {
-                            // First chunk - create a new message
-                            addMessage('Assistant', data.content, 'assistant', 'current-response');
+                        const uniqueId = `response-${messageCounter}`;
+                        const existingMsg = document.getElementById(uniqueId);
+                        
+                        if (!existingMsg) {
+                            // First chunk - create a new assistant message
+                            addMessage('Assistant', data.full_response, 'assistant', uniqueId);
                         } else {
-                            // Update existing message
-                            updateCurrentResponse(data.full_response);
+                            // Update the existing assistant message with the full response so far
+                            updateCurrentResponse(data.full_response, messageCounter);
                         }
                         currentResponse = data.full_response;
                         break;
                         
                     case 'complete':
-                        addMessage('System', 'Response complete', 'system');
+                        // Response is complete - show system message with session info
+                        const msgCount = data.message_count || 0;
+                        addMessage('System', `Response complete (${msgCount} messages in session)`, 'system');
+                        currentResponse = ''; // Reset for next query
                         break;
                         
                     case 'error':
@@ -114,14 +128,23 @@
             if (id) messageDiv.id = id;
             
             messageDiv.innerHTML = `<span class="${className}"><strong>${sender}:</strong> ${content}</span>`;
+            
+            // Always append to the bottom to maintain chronological order
             messages.appendChild(messageDiv);
+            
+            // Auto-scroll to bottom to show latest message
             messages.scrollTop = messages.scrollHeight;
         }
 
-        function updateCurrentResponse(content) {
-            const currentMsg = document.getElementById('current-response');
+        function updateCurrentResponse(content, responseId) {
+            const currentMsg = document.getElementById(`response-${responseId}`);
             if (currentMsg) {
+                // Update the existing response message in place
                 currentMsg.innerHTML = `<span class="assistant"><strong>Assistant:</strong> ${content}</span>`;
+                
+                // Ensure we stay scrolled to bottom during streaming
+                const messages = document.getElementById('messages');
+                messages.scrollTop = messages.scrollHeight;
             }
         }
 

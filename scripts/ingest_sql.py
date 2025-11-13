@@ -1,10 +1,11 @@
 import os, sys, math
+sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from adapters.vector_client import get_collection
-from adapters.azure_openai import embed_texts
-from adapters.sql_client import get_connection
-from utils.chunker import split_words
+from src.adapters.vector_client import get_collection
+from src.adapters.azure_openai import embed_texts
+from src.adapters.sql_client import get_connection
+from src.utils.chunker import split_words
 
 TABLE = "dbo.Book"
 
@@ -35,28 +36,43 @@ def fetch_books(limit=1000):
     title_col   = pick(cols, ["Title","title","Name"])
     desc_col    = pick(cols, ["Description","description","Summary","Abstract"])
     category_col= pick(cols, ["Category","category","Genre"], required=False)
+    author_col  = pick(cols, ["Author","author","Writer"], required=False)
 
     conn = get_connection()
     cur = conn.cursor()
-    select_cols = [id_col, title_col, desc_col] + ([category_col] if category_col else [])
+    select_cols = [id_col, title_col, desc_col] + ([category_col] if category_col else []) + ([author_col] if author_col else [])
     cur.execute(f"SELECT TOP ({int(limit)}) {', '.join(select_cols)} FROM {TABLE}")
     rows = cur.fetchall()
     conn.close()
-    return rows, id_col, title_col, desc_col, category_col
-
+    return rows, id_col, title_col, desc_col, category_col, author_col
 def ingest_books(limit=1000, collection="readrover-books", batch_size=256):
     col = get_collection(collection)
-    rows, id_col, title_col, desc_col, category_col = fetch_books(limit)
+    rows, id_col, title_col, desc_col, category_col, author_col = fetch_books(limit)
 
     ids, docs, metas = [], [], []
     for row in rows:
-        if category_col:
-            book_id, title, desc, category = row
-        else:
-            book_id, title, desc = row
-            category = None
+        book_id = row[0]
+        title = row[1]
+        desc = row[2]
+        
+        idx = 3
+        category = None
+        author = None
+        
+        if category_col and len(row) > idx:
+            category = row[idx]
+            idx += 1
+        
+        if author_col and len(row) > idx:
+            author = row[idx]
 
-        text = f"{(title or '').strip()}. {(desc or '').strip()}".strip(". ").strip()
+        text_parts = [
+            (title or '').strip(),
+            f"by {author}" if author else "",
+            (desc or '').strip()
+        ]
+        text = ". ".join(part for part in text_parts if part).strip(". ")
+        
         if not text:
             continue
 
@@ -64,15 +80,28 @@ def ingest_books(limit=1000, collection="readrover-books", batch_size=256):
         for i, ch in enumerate(chunks):
             ids.append(f"{book_id}:{i}")
             docs.append(ch)
-            metas.append({
+            
+            metadata = {
                 "book_id": int(book_id),
                 "chunk": i,
-                "title": title,
-                **({"category": category} if category is not None else {})
-            })
+                "title": title or "Unknown Title"
+            }
+            
+            if category:
+                metadata["category"] = category
+            if author:
+                metadata["author"] = author
+                
+            metas.append(metadata)
 
-    print(f"Fetched {len(rows)} SQL rows → {len(docs)} text chunks using columns: "
-          f"{id_col}, {title_col}, {desc_col}" + (f", {category_col}" if category_col else ""))
+    columns_used = [id_col, title_col, desc_col]
+    if category_col:
+        columns_used.append(category_col)
+    if author_col:
+        columns_used.append(author_col)
+    
+    print(f"Fetched {len(rows)} SQL rows → {len(docs)} text chunks using columns: {', '.join(columns_used)}")
+    print(f"   Including author data: {' Yes' if author_col else ' No author column found'}")
 
     if not docs:
         print("No documents to embed.")
@@ -93,7 +122,7 @@ def ingest_books(limit=1000, collection="readrover-books", batch_size=256):
         print(f"Upserted batch {b+1}/{num_batches}: {end-start} items")
         start = end
 
-    print(f"✅ Inserted {total} chunks into '{collection}'")
+    print(f" Inserted {total} chunks into '{collection}'")
 
 if __name__ == "__main__":
     ingest_books(200)
