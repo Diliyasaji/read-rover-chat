@@ -1,34 +1,65 @@
+"""Logging configuration for ReadRover Chat Service."""
 import logging
-from logging.handlers import RotatingFileHandler
-import os
+import sys
+from typing import Optional
+from pathlib import Path
 
-# Setup log directory
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-LOG_DIR = os.path.join(BASE_DIR, "..", "..", "logs")
-os.makedirs(LOG_DIR, exist_ok=True)
 
-LOG_FILE = os.path.join(LOG_DIR, "app.log")
-
-def get_logger(name: str = __name__) -> logging.Logger:
-    """Return a configured application logger."""
+def setup_logging(
+    level: str = "INFO",
+    log_file: Optional[str] = None,
+    format_string: Optional[str] = None
+) -> logging.Logger:
+    """Setup logging configuration.
     
-    logger = logging.getLogger(name)
+    Args:
+        level: Logging level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
+        log_file: Optional log file path
+        format_string: Custom format string
+        
+    Returns:
+        Configured logger instance
+    """
+    if format_string is None:
+        format_string = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
     
-    if not logger.handlers:
-        logger.setLevel(logging.INFO)
-
-        formatter = logging.Formatter(
-            "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-        )
-
-        # File logger
-        file_handler = RotatingFileHandler(LOG_FILE, maxBytes=5_000_000, backupCount=5)
+    # Create formatter
+    formatter = logging.Formatter(format_string)
+    
+    # Setup root logger
+    root_logger = logging.getLogger()
+    root_logger.setLevel(getattr(logging, level.upper()))
+    
+    # Clear existing handlers
+    root_logger.handlers.clear()
+    
+    # Console handler
+    console_handler = logging.StreamHandler(sys.stdout)
+    console_handler.setFormatter(formatter)
+    root_logger.addHandler(console_handler)
+    
+    # File handler (optional)
+    if log_file:
+        log_path = Path(log_file)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        file_handler = logging.FileHandler(log_file)
         file_handler.setFormatter(formatter)
-        logger.addHandler(file_handler)
+        root_logger.addHandler(file_handler)
+    
+    return root_logger
 
-        # Console logger
-        console_handler = logging.StreamHandler()
-        console_handler.setFormatter(formatter)
-        logger.addHandler(console_handler)
 
-    return logger
+def get_logger(name: str) -> logging.Logger:
+    """Get a logger instance for a specific module.
+    
+    Args:
+        name: Logger name (usually __name__)
+        
+    Returns:
+        Logger instance
+    """
+    return logging.getLogger(name)
+
+
+# Default logger setup
+logger = setup_logging()

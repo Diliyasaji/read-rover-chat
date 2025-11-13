@@ -1,4 +1,3 @@
-# scripts/test_retrieval.py
 import os, sys
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
 
@@ -10,16 +9,13 @@ def test_retrieval(query: str):
         print(f"Query: {query}")
         print("=" * 50)
         
-        # Get collection
         col = get_collection("readrover-knowledge")
         print(f"Collection count: {col.count()}")
         
-        # Get query embedding
         print("Getting embeddings...")
         qv = embed_texts([query])[0]
         print(f"Embedding dimension: {len(qv)}")
         
-        # Query the collection
         print("Querying collection...")
         res = col.query(query_embeddings=[qv], n_results=3)
         

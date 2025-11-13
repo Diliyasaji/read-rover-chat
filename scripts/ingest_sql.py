@@ -36,18 +36,18 @@ def fetch_books(limit=1000):
     title_col   = pick(cols, ["Title","title","Name"])
     desc_col    = pick(cols, ["Description","description","Summary","Abstract"])
     category_col= pick(cols, ["Category","category","Genre"], required=False)
+    author_col  = pick(cols, ["Author","author","Writer"], required=False)
 
     conn = get_connection()
     cur = conn.cursor()
-    select_cols = [id_col, title_col, desc_col] + ([category_col] if category_col else [])
+    select_cols = [id_col, title_col, desc_col] + ([category_col] if category_col else []) + ([author_col] if author_col else [])
     cur.execute(f"SELECT TOP ({int(limit)}) {', '.join(select_cols)} FROM {TABLE}")
     rows = cur.fetchall()
     conn.close()
-    return rows, id_col, title_col, desc_col, category_col
-
+    return rows, id_col, title_col, desc_col, category_col, author_col
 def ingest_books(limit=1000, collection="readrover-books", batch_size=256):
     col = get_collection(collection)
-    rows, id_col, title_col, desc_col, category_col = fetch_books(limit)
+    rows, id_col, title_col, desc_col, category_col, author_col = fetch_books(limit)
 
     ids, docs, metas = [], [], []
     for row in rows:
@@ -69,7 +69,8 @@ def ingest_books(limit=1000, collection="readrover-books", batch_size=256):
                 "book_id": int(book_id),
                 "chunk": i,
                 "title": title,
-                **({"category": category} if category is not None else {})
+                **({"category": category} if category is not None else {}),
+                **({"author": author} if author is not None else {})
             })
 
     print(f"Fetched {len(rows)} SQL rows → {len(docs)} text chunks using columns: "
@@ -94,7 +95,7 @@ def ingest_books(limit=1000, collection="readrover-books", batch_size=256):
         print(f"Upserted batch {b+1}/{num_batches}: {end-start} items")
         start = end
 
-    print(f"✅ Inserted {total} chunks into '{collection}'")
+    print(f" Inserted {total} chunks into '{collection}'")
 
 if __name__ == "__main__":
     ingest_books(200)
