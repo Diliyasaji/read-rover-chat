@@ -5,7 +5,7 @@ trigger:
 variables:
   pythonVersion: '3.11'
   artifactName: 'chatbot-drop'
-  azureServiceConnection: 'EcommerceChatBot'   # change this
+  azureServiceConnection: 'bookreservationsystem'   # change this
   appName: 'app-readrover-chatbot'                               # change this
   resourceGroup: 'BookReservationAi_rg'                           # optional
  
