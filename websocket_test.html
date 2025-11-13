@@ -52,6 +52,11 @@
                 const data = JSON.parse(event.data);
                 
                 switch(data.type) {
+                    case 'session_started':
+                        addMessage('System', `🧠 ${data.message}`, 'system');
+                        updateStatus(`Connected (Session: ${data.session_id.substring(0,8)}...)`);
+                        break;
+                        
                     case 'query_received':
                         addMessage('System', `Processing: "${data.query}"`, 'system');
                         currentResponse = '';
@@ -74,8 +79,9 @@
                         break;
                         
                     case 'complete':
-                        // Response is complete - just show system message, no duplicate content
-                        addMessage('System', 'Response complete', 'system');
+                        // Response is complete - show system message with session info
+                        const msgCount = data.message_count || 0;
+                        addMessage('System', `Response complete (${msgCount} messages in session)`, 'system');
                         currentResponse = ''; // Reset for next query
                         break;
                         

@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from src.schemas.chat import ChatRequest, ChatResponse
 from src.rag.pipeline import graph, ask_stream
+from src.core.chat_session import session_manager
 import json
 import asyncio
 
@@ -26,10 +27,44 @@ async def chat(request: ChatRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Chat processing failed: {str(e)}")
 
+@router.get("/chat/sessions")
+async def get_active_sessions():
+    """Get information about active chat sessions."""
+    return {
+        "active_sessions": session_manager.get_session_count(),
+        "total_sessions": len(session_manager.sessions)
+    }
+
+@router.delete("/chat/sessions/{session_id}")
+async def clear_session(session_id: str):
+    """Clear a specific chat session history."""
+    if session_id in session_manager.sessions:
+        del session_manager.sessions[session_id]
+        return {"message": f"Session {session_id} cleared"}
+    else:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+@router.post("/chat/cleanup")
+async def cleanup_expired_sessions():
+    """Manually cleanup expired sessions."""
+    removed_count = session_manager.cleanup_expired_sessions()
+    return {"message": f"Removed {removed_count} expired sessions"}
+
 @router.websocket("/chat/ws")
 async def websocket_chat(websocket: WebSocket):
-    """WebSocket endpoint for real-time chat with RAG streaming."""
+    """WebSocket endpoint for real-time chat with RAG streaming and memory."""
     await websocket.accept()
+    
+    # Create or get chat session for this WebSocket connection
+    session = session_manager.get_or_create_session()
+    print(f"💬 New WebSocket session: {session.session_id}")
+    
+    # Send session info to client
+    await websocket.send_text(json.dumps({
+        "type": "session_started",
+        "session_id": session.session_id,
+        "message": f"Chat session started. I'll remember our conversation!"
+    }))
     
     try:
         while True:
@@ -45,7 +80,10 @@ async def websocket_chat(websocket: WebSocket):
                 continue
             
             query = message_data["query"]
-            print(f"📨 WebSocket query: {query}")
+            print(f"📨 WebSocket query: {query} [Session: {session.session_id[:8]}...]")
+            
+            # Add user message to chat history
+            session.add_message("user", query)
             
             # Send acknowledgment that we received the query
             await websocket.send_text(json.dumps({
@@ -53,10 +91,13 @@ async def websocket_chat(websocket: WebSocket):
                 "query": query
             }))
             
+            # Get chat history for context
+            chat_history = session.get_history_for_llm(max_exchanges=3)
+            
             # Send streaming response
             full_response = ""
             try:
-                for chunk in ask_stream(query):
+                for chunk in ask_stream(query, chat_history[:-1]):  # Exclude current query from history
                     full_response += chunk
                     await websocket.send_text(json.dumps({
                         "type": "chunk",
@@ -66,12 +107,17 @@ async def websocket_chat(websocket: WebSocket):
                     # Small delay to prevent overwhelming the client
                     await asyncio.sleep(0.01)
                 
-                # Send completion message
+                # Add assistant response to chat history
+                session.add_message("assistant", full_response)
+                
+                # Send completion message with session info
                 await websocket.send_text(json.dumps({
                     "type": "complete",
-                    "query": query
+                    "query": query,
+                    "session_id": session.session_id,
+                    "message_count": len(session.messages)
                 }))
-                print(f"✅ Completed response for: {query[:50]}{'...' if len(query) > 50 else ''}")
+                print(f"✅ Completed response for: {query[:50]}{'...' if len(query) > 50 else ''} [Messages: {len(session.messages)}]")
                 
             except Exception as e:
                 await websocket.send_text(json.dumps({

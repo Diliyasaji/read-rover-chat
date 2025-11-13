@@ -29,6 +29,7 @@ class ChatState(TypedDict):
     query: str
     context: str
     answer: str
+    chat_history: list  # List of previous messages for context
 
 def node_retrieve(state: ChatState):
     try:
@@ -71,13 +72,23 @@ def node_generate(state: ChatState):
 def node_generate_stream(state: ChatState):
     """Generator function for streaming responses"""
     try:
-        system_prompt = "You are a helpful library assistant. Use only the provided context to answer."
-        user_prompt = f"Question: {state['query']}\n\nContext:\n{state['context']}"
+        system_prompt = "You are a helpful library assistant. Use the provided context and chat history to give relevant, contextual answers."
+        
+        # Build conversation with history
+        messages = [{"role": "system", "content": system_prompt}]
+        
+        # Add chat history for context
+        chat_history = state.get('chat_history', [])
+        for msg in chat_history[-6:]:  # Keep last 6 messages (3 exchanges) for context
+            messages.append(msg)
+        
+        # Add current context and query
+        user_prompt = f"Context from documents:\n{state['context']}\n\nQuestion: {state['query']}"
+        messages.append({"role": "user", "content": user_prompt})
         
         stream = client.chat.completions.create(
             model=CHAT_MODEL,
-            messages=[{"role": "system", "content": system_prompt},
-                      {"role": "user", "content": user_prompt}],
+            messages=messages,
             temperature=0.4,
             stream=True
         )
@@ -104,8 +115,8 @@ graph = build_graph()
 def ask(query: str) -> str:
     return graph.invoke({"query": query, "context": "", "answer": ""})["answer"]
 
-def ask_stream(query: str):
-    """Stream-enabled version of ask function"""
+def ask_stream(query: str, chat_history: list = None):
+    """Stream-enabled version of ask function with chat history support"""
     try:
         # Get the context from vector database
         col = get_collection("readrover-books")
@@ -128,8 +139,13 @@ def ask_stream(query: str):
                 for d, m in zip(docs_list, metas_list)
             )
         
-        # Create state for streaming
-        state = {"query": query, "context": context, "answer": ""}
+        # Create state for streaming with chat history
+        state = {
+            "query": query, 
+            "context": context, 
+            "answer": "",
+            "chat_history": chat_history or []
+        }
         
         # Stream the response
         for chunk in node_generate_stream(state):
