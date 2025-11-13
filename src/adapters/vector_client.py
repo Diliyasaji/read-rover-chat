@@ -60,8 +60,11 @@ def initialize_client():
         else:
             os.makedirs(PERSIST_DIR, exist_ok=True)
 
-            # ✅ FIX: Use DuckDB+Parquet backend instead of SQLite
-            _client = chromadb.Client(
+            # ✅ Use DuckDB + Parquet backend instead of SQLite
+            from chromadb import Client
+            from chromadb.config import Settings
+
+            _client = Client(
                 Settings(
                     chroma_db_impl="duckdb+parquet",
                     persist_directory=PERSIST_DIR,
