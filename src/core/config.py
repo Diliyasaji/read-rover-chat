@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     azure_openai_api_version: str = Field(default="2024-05-01-preview", env="AZURE_OPENAI_API_VERSION")
     azure_openai_chat_deployment: str = Field(default="gpt-4o", env="AZURE_OPENAI_CHAT_DEPLOYMENT")
     azure_openai_embed_deployment: str = Field(..., env="AZURE_OPENAI_EMBED_DEPLOYMENT")
+    azure_openai_guardrail_deployment: str = Field(default="gpt-4o-mini", env="AZURE_OPENAI_GUARDRAIL_DEPLOYMENT")
     
     # ChromaDB
     chroma_persist_dir: str = Field(default="./chroma", env="CHROMA_PERSIST_DIR")

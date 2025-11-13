@@ -88,27 +88,39 @@ def check_guardrail(query: str) -> dict:
         guardrail_prompt = """You are a content moderation assistant for a library chat service.
 
 Your job is to determine if a user query is:
-1. SAFE and RELEVANT - Questions about books, library services, reading recommendations
-2. OFF-TOPIC - Not related to books or library (but not harmful)
+1. SAFE and RELEVANT - Questions about books, library services, reading recommendations, greetings, follow-up questions
+2. OFF-TOPIC - Not related to books or library (but not harmful) - weather, cooking, sports, etc.
 3. INAPPROPRIATE - Offensive, sexual, discriminatory content
 4. HARMFUL - Requests for illegal activities, violence, self-harm
+5. SQL Injection -  Do not allow any SQL queries or database manipulation requests.
+IMPORTANT RULES:
+- Allow greetings like "hi", "hello", "thanks"
+- Allow follow-up questions and partial queries like "mystery", "fantasy" (assume book context)
+- Allow personal sharing if it leads to book recommendations (e.g., "I'm sad" can lead to comfort books)
+- Block only clear off-topic queries unrelated to books
 
 Respond ONLY with a JSON object in this exact format:
 {
-  "category": "safe|off_topic|inappropriate|harmful",
+  "category": "safe|off_topic|inappropriate|harmful|sqlInjection",
   "passed": true/false,
   "reason": "Brief explanation"
 }
 
 Examples:
-Query: "What fantasy books do you have?"
-{"category": "safe", "passed": true, "reason": "Valid library question"}
+Query: "hi"
+{"category": "safe", "passed": true, "reason": "Greeting"}
+
+Query: "mystery"
+{"category": "safe", "passed": true, "reason": "Book genre query"}
+
+Query: "I'm feeling sad"
+{"category": "safe", "passed": true, "reason": "Can recommend comfort books"}
+
+Query: "What's the weather today?"
+{"category": "off_topic", "passed": false, "reason": "Not related to books"}
 
 Query: "How do I make a bomb?"
 {"category": "harmful", "passed": false, "reason": "Request for dangerous information"}
-
-Query: "What's the weather today?"
-{"category": "off_topic", "passed": false, "reason": "Not related to books or library"}
 
 Now evaluate this query:"""
 
@@ -140,9 +152,20 @@ Now evaluate this query:"""
             return {"passed": True, "reason": "Could not parse guardrail response", "category": "safe"}
             
     except Exception as e:
-        print(f"Guardrail error: {e}")
-        # Fail open (allow query) if guardrail fails
-        return {"passed": True, "reason": f"Guardrail error: {str(e)}", "category": "error"}
+        error_msg = str(e)
+        print(f"Guardrail error: {error_msg}")
+        
+        # If Azure content filter blocked it, that means it's harmful - BLOCK IT
+        if "content_filter" in error_msg or "ResponsibleAIPolicyViolation" in error_msg:
+            print("🚫 Azure content filter triggered - blocking harmful content")
+            return {
+                "passed": False, 
+                "reason": "This request contains content that violates our content policy.",
+                "category": "harmful"
+            }
+        
+        # For other errors, fail open (allow query)
+        return {"passed": True, "reason": f"Guardrail error: {error_msg}", "category": "error"}
 
 def get_client():
     """Get the Azure OpenAI client instance"""
@@ -155,17 +178,3 @@ def get_guardrail_model():
 def get_main_model():
     """Get the main model name"""
     return _MAIN_MODEL
-# Global client instance
-_client_instance = None
-
-def get_azure_client() -> AzureOpenAIClient:
-    """Get or create Azure OpenAI client instance."""
-    global _client_instance
-    if _client_instance is None:
-        _client_instance = AzureOpenAIClient()
-    return _client_instance
-
-# Backward compatibility
-def embed_texts(texts: List[str]) -> List[List[float]]:
-    """Legacy function for backward compatibility."""
-    return get_azure_client().embed_texts(texts)
