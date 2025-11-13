@@ -1,8 +1,11 @@
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from core.logger import get_logger
 from src.schemas.chat import ChatRequest, ChatResponse
 from src.rag.pipeline import graph, ask_stream
 import json
 import asyncio
+
+from utils.helpers import generate_id
 
 logger = get_logger(__name__)
 router = APIRouter()

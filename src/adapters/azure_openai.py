@@ -1,6 +1,7 @@
 """Azure OpenAI client adapter."""
 import os
 from typing import List
+from dotenv import load_dotenv
 from openai import AzureOpenAI
 
 load_dotenv()

@@ -1,9 +1,13 @@
 # src/adapters/vector_client.py
 import logging
+import os
 from typing import Optional
 
+import chromadb
 from dotenv import load_dotenv
 from chromadb import Client
+
+from core.config import Settings
 
 load_dotenv()
 logger = logging.getLogger(__name__)
