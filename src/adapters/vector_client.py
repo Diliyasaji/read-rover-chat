@@ -1,78 +1,68 @@
-import os
+# src/adapters/vector_client.py
 import logging
-from typing import Optional
+from typing import Optional, List, Dict, Any
 from dotenv import load_dotenv
-import chromadb
-from chromadb import Settings
+from chromadb import Client
 
 load_dotenv()
-
 logger = logging.getLogger(__name__)
 
-PERSIST_DIR = os.path.abspath(os.getenv("CHROMA_PERSIST_DIR", "./chroma"))
+DEFAULT_COLLECTION = "readrover-knowledge"
 
-client: Optional[chromadb.PersistentClient] = None
 
-def initialize_client():
-    """Initialize the ChromaDB client with proper error handling."""
-    global client
-    try:
-        os.makedirs(PERSIST_DIR, exist_ok=True)
-        
-        client = chromadb.PersistentClient(
-            path=PERSIST_DIR,
-            settings=Settings(
-                anonymized_telemetry=False,
-                allow_reset=True
+class VectorClientError(Exception):
+    pass
+
+
+class VectorClient:
+
+    def __init__(self):
+        try:
+            self._client = Client()
+            logger.info("ChromaDB initialized (simple client)")
+        except Exception as e:
+            logger.exception("ChromaDB init failed: %s", e)
+            raise VectorClientError(e)
+
+    # ------------------ COLLECTION ------------------
+    def get_collection(self, name: Optional[str] = None):
+        try:
+            return self._client.get_or_create_collection(name or DEFAULT_COLLECTION)
+        except Exception as e:
+            logger.exception("Collection get failed: %s", e)
+            raise
+
+    # ------------------ QUERY ------------------
+    def query(self, embedding: List[float], collection_name=None, n_results=5):
+        try:
+            col = self.get_collection(collection_name)
+            return col.query(query_embeddings=[embedding], n_results=n_results)
+        except Exception as e:
+            logger.exception("Query failed: %s", e)
+            raise
+
+    # ------------------ UPSERT ------------------
+    def upsert(self, ids, docs, embeddings, metas=None, collection_name=None):
+        try:
+            col = self.get_collection(collection_name)
+            col.upsert(
+                ids=ids,
+                embeddings=embeddings,
+                documents=docs,
+                metadatas=metas or [{} for _ in ids]
             )
-        )
-        logger.info(f"ChromaDB client initialized with persist directory: {PERSIST_DIR}")
-        return client
-    except Exception as e:
-        logger.error(f"Failed to initialize ChromaDB client: {e}")
-        raise
+        except Exception as e:
+            logger.exception("Upsert failed: %s", e)
+            raise
 
-def get_client():
-    """Get the ChromaDB client, initializing if necessary."""
-    global client
-    if client is None:
-        client = initialize_client()
-    return client
-
-def get_collection(name: str = "readrover-knowledge", reset: bool = False):
-    """Get or create a collection with proper error handling."""
-    try:
-        client = get_client()
-        if reset:
-            try:
-                client.delete_collection(name)
-                logger.info(f"Reset collection: {name}")
-            except Exception as e:
-                logger.warning(f"Could not reset collection {name}: {e}")
-        
-        collection = client.get_or_create_collection(
-            name=name,
-            metadata={"description": "ReadRover knowledge base"}
-        )
-        logger.debug(f"Retrieved collection: {name}")
-        return collection
-    except Exception as e:
-        logger.error(f"Failed to get collection {name}: {e}")
-        raise
-
-def health_check() -> dict:
-    """Check the health of the ChromaDB connection."""
-    try:
-        client = get_client()
-        collections = client.list_collections()
-        return {
-            "status": "healthy",
-            "persist_dir": PERSIST_DIR,
-            "collections": [col.name for col in collections]
-        }
-    except Exception as e:
-        return {
-            "status": "unhealthy",
-            "error": str(e),
-            "persist_dir": PERSIST_DIR
-        }
+    # ------------------ HEALTH ------------------
+    def health(self):
+        try:
+            colls = self._client.list_collections()
+            return {
+                "status": "healthy",
+                "collections": [c.name for c in colls]
+            }
+        except Exception as e:
+            logger.exception("Health check failed: %s", e)
+            return {"status": "unhealthy", "error": str(e)}

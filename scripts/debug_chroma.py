@@ -1,3 +1,4 @@
+#debug_chroma.py
 import os, sys
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
 from adapters.vector_client import get_collection, health_check
