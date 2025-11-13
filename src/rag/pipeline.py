@@ -1,4 +1,3 @@
-"""RAG pipeline implementation using LangGraph."""
 import os, sys
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
@@ -27,7 +26,6 @@ class ChatState(TypedDict):
     answer: str
 
 def retrieve_docs(query: str, k: int = 5):
-    """Retrieve documents from knowledge base."""
     try:
         col = get_collection("readrover-knowledge")
         qv = azure_client.embed_texts([query])[0]
@@ -48,7 +46,6 @@ def retrieve_docs(query: str, k: int = 5):
 
 
 def retrieve_books(query: str, k: int = 5):
-    """Retrieve books from book collection."""
     try:
         col = get_collection("readrover-books")
         qv = azure_client.embed_texts([query])[0]
@@ -59,9 +56,17 @@ def retrieve_books(query: str, k: int = 5):
 
         formatted = []
         for d, m in zip(docs, metas):
-            formatted.append(
-                f"[BOOK:{m.get('book_id')} | {m.get('title')} | {m.get('category')}]\n{d}"
-            )
+            book_info = [f"BOOK:{m.get('book_id')}"]
+            
+            if m.get('title'):
+                book_info.append(f"Title: {m.get('title')}")
+            if m.get('author'):
+                book_info.append(f"Author: {m.get('author')}")
+            if m.get('category'):
+                book_info.append(f"Category: {m.get('category')}")
+            
+            header = "[" + " | ".join(book_info) + "]"
+            formatted.append(f"{header}\n{d}")
 
         logger.debug(f"Retrieved {len(formatted)} books")
         return "\n\n".join(formatted)
@@ -97,11 +102,15 @@ def node_retrieve(state: ChatState):
         return {"context": f"Error retrieving context: {str(e)}"}
 
 def node_generate(state: ChatState):
-    """Generate answer using Azure OpenAI."""
     system_prompt = (
         "You are ReadRover, a helpful library assistant.\n"
-        "Use ONLY the provided context to answer.\n"
-        "If recommending books, use the BOOK sections.\n"
+        "Use ONLY the provided context to answer questions about books and library services.\n"
+        "When recommending books, always include:\n"
+        "- Title\n"
+        "- Author (if available)\n"
+        "- Category/Genre (if available)\n"
+        "- Brief description based on the content\n"
+        "Format book recommendations clearly and mention the author prominently.\n"
     )
 
     user_prompt = f"Question: {state['query']}\n\nContext:\n{state['context']}"
