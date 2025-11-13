@@ -3,6 +3,14 @@ import os, sys
 # make sure imports like `from adapters...` work when called from scripts/*
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
+# Enable debug logging by setting environment variable: DEBUG_RAG=true
+DEBUG_RAG = os.environ.get("DEBUG_RAG", "false").lower() == "true"
+
+def debug_print(*args, **kwargs):
+    """Print debug information only if DEBUG_RAG is enabled"""
+    if DEBUG_RAG:
+        print("[DEBUG]", *args, **kwargs)
+
 from typing import TypedDict
 from langgraph.graph import StateGraph
 
@@ -46,7 +54,7 @@ def node_retrieve(state: ChatState):
         
         return {"context": context}
     except Exception as e:
-        print(f"Error in node_retrieve: {e}")
+        debug_print(f"Error in node_retrieve: {e}")
         return {"context": f"Error retrieving context: {str(e)}"}
 
 def node_generate(state: ChatState):
@@ -63,12 +71,8 @@ def node_generate(state: ChatState):
 def node_generate_stream(state: ChatState):
     """Generator function for streaming responses"""
     try:
-        print("Starting node_generate_stream")
         system_prompt = "You are a helpful library assistant. Use only the provided context to answer."
         user_prompt = f"Question: {state['query']}\n\nContext:\n{state['context']}"
-        
-        print(f"System prompt: {system_prompt[:50]}...")
-        print(f"User prompt length: {len(user_prompt)}")
         
         stream = client.chat.completions.create(
             model=CHAT_MODEL,
@@ -78,18 +82,12 @@ def node_generate_stream(state: ChatState):
             stream=True
         )
         
-        print("Created stream, starting to iterate...")
-        chunk_count = 0
         for chunk in stream:
-            chunk_count += 1
-            print(f"Processing chunk {chunk_count}: {chunk}")
             if chunk.choices and len(chunk.choices) > 0 and chunk.choices[0].delta.content is not None:
                 yield chunk.choices[0].delta.content
-            else:
-                print(f"Skipping chunk {chunk_count} - no content")
                 
     except Exception as e:
-        print(f"Error in node_generate_stream: {e}")
+        debug_print(f"Error in node_generate_stream: {e}")
         yield f"Error generating response: {str(e)}"
 
 def build_graph():
@@ -109,47 +107,29 @@ def ask(query: str) -> str:
 def ask_stream(query: str):
     """Stream-enabled version of ask function"""
     try:
-        print(f"Starting ask_stream for query: {query}")
-        
-        # First get the context
+        # Get the context from vector database
         col = get_collection("readrover-books")
-        print(f"Got collection: {col}")
-        
         qv = embed_texts([query])[0]
-        print(f"Got embedding vector, length: {len(qv)}")
-        
         res = col.query(query_embeddings=[qv], n_results=5)
-        print(f"ChromaDB query result keys: {res.keys()}")
-        print(f"Documents type: {type(res.get('documents'))}, length: {len(res.get('documents', []))}")
-        print(f"Metadatas type: {type(res.get('metadatas'))}, length: {len(res.get('metadatas', []))}")
         
         # Safe access to documents and metadatas
         docs = res.get("documents", [[]])
         metas = res.get("metadatas", [[]])
         
-        print(f"docs: {docs}")
-        print(f"metas: {metas}")
-        
         # Check if we have any results
         if not docs or not docs[0]:
             context = "No relevant documents found in the knowledge base."
-            print("No documents found")
         else:
             docs_list = docs[0] if isinstance(docs[0], list) else docs
             metas_list = metas[0] if isinstance(metas[0], list) else metas
-            
-            print(f"docs_list length: {len(docs_list)}")
-            print(f"metas_list length: {len(metas_list)}")
             
             context = "\n\n".join(
                 f"[{m.get('source', 'doc') if m else 'doc'}#{m.get('chunk', 0) if m else 0}] {d}" 
                 for d, m in zip(docs_list, metas_list)
             )
-            print(f"Generated context length: {len(context)}")
         
         # Create state for streaming
         state = {"query": query, "context": context, "answer": ""}
-        print("About to start streaming...")
         
         # Stream the response
         for chunk in node_generate_stream(state):

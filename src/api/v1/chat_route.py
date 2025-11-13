@@ -45,6 +45,7 @@ async def websocket_chat(websocket: WebSocket):
                 continue
             
             query = message_data["query"]
+            print(f"📨 WebSocket query: {query}")
             
             # Send acknowledgment that we received the query
             await websocket.send_text(json.dumps({
@@ -68,9 +69,9 @@ async def websocket_chat(websocket: WebSocket):
                 # Send completion message
                 await websocket.send_text(json.dumps({
                     "type": "complete",
-                    "query": query,
-                    "full_response": full_response
+                    "query": query
                 }))
+                print(f"✅ Completed response for: {query[:50]}{'...' if len(query) > 50 else ''}")
                 
             except Exception as e:
                 await websocket.send_text(json.dumps({
