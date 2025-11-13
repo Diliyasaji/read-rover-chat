@@ -1,8 +1,13 @@
 """Configuration management for ReadRover Chat Service."""
 import os
 from typing import Optional
-from pydantic import BaseSettings, Field
+from pydantic import Field
 from dotenv import load_dotenv
+
+try:
+    from pydantic_settings import BaseSettings
+except ImportError:
+    from pydantic import BaseSettings
 
 load_dotenv()
 
@@ -28,6 +33,8 @@ class Settings(BaseSettings):
     chroma_tenant: Optional[str] = Field(default=None, env="CHROMA_TENANT")
     chroma_database: Optional[str] = Field(default=None, env="CHROMA_DATABASE")
     chroma_server_url: Optional[str] = Field(default=None, env="CHROMA_SERVER_URL")
+    chroma_base_url: Optional[str] = Field(default=None, env="CHROMA_BASE_URL")
+    chroma_ssl: Optional[str] = Field(default=None, env="CHROMA_SSL")
     
     # SQL Database (Optional)
     sql_server: Optional[str] = Field(default=None, env="SQL_SERVER")
