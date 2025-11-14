@@ -37,6 +37,9 @@ stages:
         archiveType: 'zip'
         archiveFile: '$(Build.ArtifactStagingDirectory)/$(artifactName).zip'
         replaceExistingArchive: true
+      - script: |
+          pip list
+        displayName: 'List installed packages'
  
     - publish: $(Build.ArtifactStagingDirectory)/$(artifactName).zip
       artifact: $(artifactName)
@@ -81,4 +84,15 @@ stages:
                     "value": "python -m uvicorn main:app --host 0.0.0.0 --port 8000",
                     "slotSetting": false
                   }
+                    {
+                      "name": "PYTHONPATH",
+                      "value": ".",
+                      "slotSetting": false
+                    }
                 ]
+            - task: AzureAppServiceManage@0
+              displayName: 'Start App Service'
+              inputs:
+                azureSubscription: '$(azureServiceConnection)'
+                appName: '$(appName)'
+                action: 'Start Azure App Service'
