@@ -30,19 +30,10 @@ stages:
         pip install -r requirements.txt
       displayName: 'Install dependencies'
 
-    - task: ArchiveFiles@2
-      displayName: 'Create deployment zip'
-      inputs:
-        rootFolderOrFile: '$(System.DefaultWorkingDirectory)'
-        includeRootFolder: false
-        archiveType: 'zip'
-        archiveFile: '$(Build.ArtifactStagingDirectory)/$(artifactName).zip'
-        replaceExistingArchive: true
-
     - script: pip list
       displayName: 'List installed packages'
 
-    - publish: $(Build.ArtifactStagingDirectory)/$(artifactName).zip
+    - publish: $(System.DefaultWorkingDirectory)
       artifact: $(artifactName)
       displayName: 'Publish artifact'
 
@@ -67,7 +58,7 @@ stages:
               azureSubscription: '$(azureServiceConnection)'
               appType: 'webAppLinux'
               appName: '$(appName)'
-              package: '$(Pipeline.Workspace)/$(artifactName)/$(artifactName).zip'
+              package: '$(Pipeline.Workspace)/$(artifactName)'
 
           - task: AzureAppServiceSettings@1
             displayName: 'Configure startup command'
@@ -83,7 +74,7 @@ stages:
                   },
                   {
                     "name": "STARTUP_COMMAND",
-                    "value": "python -m uvicorn main:app --host 0.0.0.0 --port 8000",
+                    "value": "source /home/site/wwwroot/antenv/bin/activate && python -m uvicorn main:app --host 0.0.0.0 --port 8000",
                     "slotSetting": false
                   },
                   {
