@@ -36,7 +36,9 @@ class ChatState(TypedDict):
 def node_guardrail(state: ChatState):
     """First gate: Check query with GPT-4o-mini guardrail"""
     try:
-        result = check_guardrail(state["query"])
+        # Pass chat history to guardrail for context-aware evaluation
+        chat_history = state.get("chat_history", [])
+        result = check_guardrail(state["query"], chat_history)
         
         if not result["passed"]:
             # Query blocked by guardrail
@@ -127,18 +129,37 @@ def node_generate(state: ChatState):
         return {}  # Answer already set by guardrail
     
     system_prompt = """You are a helpful library assistant for ReadRover. 
-Use only the provided context to answer questions about books.
-Be friendly, concise, and helpful."""
+
+IMPORTANT: You have access to two sources of information:
+1. The provided context from the knowledge base (books and documentation)
+2. The conversation history showing what the user has previously said
+
+When answering:
+- If the question refers to something the user mentioned earlier (e.g., "which book do I like", "tell me more about it"), use the conversation history to understand what they're referring to
+- If the question is about finding new books or library procedures, use the provided context
+- Be friendly, concise, and helpful
+- If the user asks about their preferences or previous mentions, acknowledge what they said in the conversation"""
     
-    user_prompt = f"Question: {state['query']}\n\nContext:\n{state['context']}"
+    user_prompt = f"Question: {state['query']}\n\nContext from Knowledge Base:\n{state['context']}"
     
     client = get_client()
     model = get_main_model()
 
+    # Build messages with chat history
+    messages = [{"role": "system", "content": system_prompt}]
+    
+    # Add chat history for context
+    chat_history = state.get('chat_history', [])
+    for msg in chat_history[-6:]:  # Keep last 6 messages
+        if isinstance(msg, dict) and 'role' in msg and 'content' in msg:
+            messages.append({"role": msg["role"], "content": msg["content"]})
+    
+    # Add current query
+    messages.append({"role": "user", "content": user_prompt})
+
     resp = client.chat.completions.create(
         model=model,
-        messages=[{"role": "system", "content": system_prompt},
-                  {"role": "user", "content": user_prompt}],
+        messages=messages,
         temperature=0.4,
     )
     return {"answer": resp.choices[0].message.content}
@@ -154,10 +175,18 @@ def node_generate_stream(state: ChatState):
     try:
         debug_print("Starting node_generate_stream with GPT-4o")
         system_prompt = """You are a helpful library assistant for ReadRover. 
-Use only the provided context to answer questions about books.
-Be friendly, concise, and helpful."""
+
+IMPORTANT: You have access to two sources of information:
+1. The provided context from the knowledge base (books and documentation)
+2. The conversation history showing what the user has previously said
+
+When answering:
+- If the question refers to something the user mentioned earlier (e.g., "which book do I like", "tell me more about it"), use the conversation history to understand what they're referring to
+- If the question is about finding new books or library procedures, use the provided context
+- Be friendly, concise, and helpful
+- If the user asks about their preferences or previous mentions, acknowledge what they said in the conversation"""
         
-        user_prompt = f"Question: {state['query']}\n\nContext:\n{state['context']}"
+        user_prompt = f"Question: {state['query']}\n\nContext from Knowledge Base:\n{state['context']}"
         
         # Build conversation with history
         messages = [{"role": "system", "content": system_prompt}]
@@ -236,9 +265,9 @@ def ask_stream(query: str, session_id: str = None):
         session = session_manager.get_or_create_session(session_id) if session_id else None
         chat_history = session.get_history_for_llm() if session else []
         
-        # Step 1: Guardrail check with GPT-4o-mini
+        # Step 1: Guardrail check with GPT-4o-mini (include chat history for context)
         print("Step 1: Guardrail check")
-        guardrail_result = check_guardrail(query)
+        guardrail_result = check_guardrail(query, chat_history)
         
         if not guardrail_result["passed"]:
             # Query blocked - yield rejection message

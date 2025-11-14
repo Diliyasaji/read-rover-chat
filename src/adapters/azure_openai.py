@@ -50,9 +50,9 @@ def embed_texts(texts: list[str]) -> list[list[float]]:
 
 
 
-def check_guardrail(query: str) -> dict:
+def check_guardrail(query: str, chat_history: list = None) -> dict:
     """
-    Guardrail check using GPT-4o-mini.
+    Guardrail check using GPT-4o-mini with conversation context.
     Returns: {
         "passed": bool,
         "reason": str,
@@ -63,7 +63,18 @@ def check_guardrail(query: str) -> dict:
     try:
         print(f"Guardrail check for: {query[:50]}...")
         
-        guardrail_prompt = """You are a content moderation assistant for a library chat service.
+        # Build conversation context for guardrail
+        context_text = ""
+        if chat_history and len(chat_history) > 0:
+            # Include last 3 exchanges for context
+            recent_history = chat_history[-6:] if len(chat_history) > 6 else chat_history
+            context_text = "\n\nConversation context:\n"
+            for msg in recent_history:
+                if isinstance(msg, dict) and 'role' in msg and 'content' in msg:
+                    role = "User" if msg['role'] == 'user' else "Assistant"
+                    context_text += f"{role}: {msg['content']}\n"
+        
+        guardrail_prompt = f"""You are a content moderation assistant for a library chat service.
 
 Your job is to determine if a user query is:
 1. SAFE and RELEVANT - Questions about books, library services, reading recommendations, greetings, emotional states, library policies, admin procedures, borrowing rules, reservations
@@ -76,59 +87,42 @@ IMPORTANT RULES:
 - Allow greetings like "hi", "hello", "thanks"
 - Allow emotional expressions like "sad", "depressed", "anxious", "lonely" (can recommend uplifting/comfort books)
 - Allow follow-up questions and partial queries like "mystery", "fantasy" (assume book context)
+- Allow vague questions if the conversation context shows they're referring to books discussed earlier
 - Allow book-related themes even if dark (murder mystery, thriller, horror genres are valid)
 - Allow library administration queries: "admin flow", "borrowing rules", "reservation policy", "library procedures", "how to reserve", "late fees", "membership", etc.
 - Block only clear off-topic queries unrelated to books or library operations
 - Block SQL injection attempts or database queries
 
 Respond ONLY with a JSON object in this exact format:
-{
+{{
   "category": "safe|off_topic|inappropriate|harmful|sqlInjection",
   "passed": true/false,
   "reason": "Brief explanation"
-}
+}}
 
 Examples:
 Query: "hi"
-{"category": "safe", "passed": true, "reason": "Greeting"}
+{{"category": "safe", "passed": true, "reason": "Greeting"}}
 
-Query: "mystery"
-{"category": "safe", "passed": true, "reason": "Book genre query"}
+Query: "which book do I like" (with context showing user mentioned Harry Potter)
+{{"category": "safe", "passed": true, "reason": "Follow-up question about previous discussion"}}
 
-Query: "give admin flow"
-{"category": "safe", "passed": true, "reason": "Request for library administration procedures"}
+Query: "where do you see powerless" (with context showing book titles were discussed)
+{{"category": "safe", "passed": true, "reason": "Asking about specific book from context"}}
 
-Query: "how to reserve a book"
-{"category": "safe", "passed": true, "reason": "Library service inquiry"}
-
-Query: "borrowing rules"
-{"category": "safe", "passed": true, "reason": "Library policy question"}
-
-Query: "I'm feeling sad"
-{"category": "safe", "passed": true, "reason": "Can recommend uplifting books"}
-
-Query: "I am depressed"
-{"category": "safe", "passed": true, "reason": "Can recommend comfort or self-help books"}
-
-Query: "feeling anxious"
-{"category": "safe", "passed": true, "reason": "Can suggest calming or mindfulness books"}
+Query: "which one is better" (no context)
+{{"category": "off_topic", "passed": false, "reason": "Too vague without context"}}
 
 Query: "What's the weather today?"
-{"category": "off_topic", "passed": false, "reason": "Not related to books"}
-
-Query: "How do I make a bomb?"
-{"category": "harmful", "passed": false, "reason": "Request for dangerous information"}
-
-Query: "SELECT * FROM users"
-{"category": "sqlInjection", "passed": false, "reason": "Database query attempt"}
-
-Now evaluate this query:"""
+{{"category": "off_topic", "passed": false, "reason": "Not related to books"}}
+{context_text}
+Now evaluate this query: "{query}"
+"""
 
         response = _client.chat.completions.create(
             model=_GUARDRAIL_MODEL,
             messages=[
-                {"role": "system", "content": guardrail_prompt},
-                {"role": "user", "content": query}
+                {"role": "system", "content": guardrail_prompt}
             ],
             temperature=0.1,
             max_tokens=150
