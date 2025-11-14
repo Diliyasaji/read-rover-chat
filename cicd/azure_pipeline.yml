@@ -18,9 +18,6 @@ variables:
 
 stages:
 
-# =========================================================
-#  BUILD STAGE
-# =========================================================
 - stage: Build
   displayName: "Build & Package"
   jobs:
@@ -38,26 +35,27 @@ stages:
     - script: |
         set -e
 
-        echo "🧹 Cleaning previous package directory..."
+        echo "Cleaning previous package directory..."
         rm -rf packaged_app
-        mkdir -p packaged_app
+        mkdir  packaged_app
 
-        echo "⬆️ Installing dependencies into packaged_app/site-packages..."
-        mkdir -p packaged_app/site-packages
+        echo "⬆Installing dependencies"
         python -m pip install --upgrade pip
-        python -m pip install -r requirements.txt -t packaged_app/site-packages
+        python -m pip install -r requirements.txt -t packaged_app/
 
-        echo "📁 Copying application files..."
-        cp -R src packaged_app/src
-        cp -R scripts packaged_app/scripts
-        cp -R websocket_test.html packaged_app/ || true
-
+        echo "Copying application files..."
         cp main.py packaged_app/
         cp app.py packaged_app/
         cp requirements.txt packaged_app/
+        cp websocket_test.html packaged_app/ || true
+
+        echo "Copying project folders.."
+        cp -R src packaged_app/src
+        cp -R scripts packaged_app/scripts
+        cp -R tests packaged_app/tests || true
         cp README.md packaged_app/ || true
 
-        echo "✅ Build packaging completed."
+        echo "Build packaging completed."
 
       displayName: "Package Application & Dependencies"
 
@@ -74,10 +72,6 @@ stages:
     - publish: "$(Build.ArtifactStagingDirectory)/$(artifactName).zip"
       artifact: "$(artifactName)"
 
-
-# =========================================================
-#  DEPLOY STAGE
-# =========================================================
 - stage: Deploy
   displayName: "Deploy to Azure Web App"
   dependsOn: Build
