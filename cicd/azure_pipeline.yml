@@ -17,64 +17,92 @@ variables:
     value: 'BookReservationAi_rg'
 
 stages:
+
+# ---------------------------------------------------------
+#  BUILD STAGE
+# ---------------------------------------------------------
 - stage: Build
   displayName: "Build and Package"
   jobs:
   - job: Build
     pool:
       vmImage: "ubuntu-latest"
+
     steps:
     - task: UsePythonVersion@0
       inputs:
         versionSpec: "$(pythonVersion)"
-      displayName: "Set Python"
+      displayName: "Set Python Version"
 
     - checkout: self
 
+    # Install dependencies INTO packaged_app/
     - script: |
+        rm -rf packaged_app
+        mkdir packaged_app
+
         python -m pip install --upgrade pip
+
+        # Vendor all site-packages into packaged_app
         python -m pip install -r requirements.txt -t packaged_app/
-        rsync -av --exclude="packaged_app" --exclude=".*" ./ packaged_app/
-      displayName: "Vendor dependencies into packaged_app/"
+
+        # Copy project files BUT exclude dev files
+        rsync -av \
+          --exclude="packaged_app" \
+          --exclude=".git" \
+          --exclude=".azure-pipelines" \
+          --exclude="cicd" \
+          --exclude="__pycache__" \
+          --exclude="*.yml" \
+          ./ packaged_app/
+      displayName: "Vendor dependencies + copy project files"
 
     - task: ArchiveFiles@2
+      displayName: "Create Deployment ZIP"
       inputs:
         rootFolderOrFile: "packaged_app/"
         includeRootFolder: false
         archiveType: "zip"
         archiveFile: "$(Build.ArtifactStagingDirectory)/$(artifactName).zip"
         replaceExistingArchive: true
-      displayName: "Create deployment ZIP"
 
     - publish: "$(Build.ArtifactStagingDirectory)/$(artifactName).zip"
       artifact: "$(artifactName)"
-      displayName: "Publish ZIP Artifact"
+      displayName: "Publish Artifact"
 
+
+# ---------------------------------------------------------
+#  DEPLOY STAGE
+# ---------------------------------------------------------
 - stage: Deploy
-  displayName: "Deploy to Azure App Service"
+  displayName: "Deploy to Azure Web App"
   dependsOn: Build
+
   jobs:
   - deployment: DeployWeb
     environment: "production"
     pool:
       vmImage: "ubuntu-latest"
+
     strategy:
       runOnce:
         deploy:
           steps:
+
           - download: current
             artifact: $(artifactName)
 
           - task: AzureWebApp@1
-            displayName: "Deploy ZIP"
+            displayName: "Deploy ZIP to Web App"
             inputs:
               azureSubscription: "$(azureServiceConnection)"
-              appType: "webAppLinux"
               appName: "$(appName)"
+              appType: "webAppLinux"
               package: "$(Pipeline.Workspace)/$(artifactName)/$(artifactName).zip"
+              deploymentMethod: "auto"
 
           - task: AzureAppServiceSettings@1
-            displayName: "Configure startup"
+            displayName: "Apply Startup Command"
             inputs:
               azureSubscription: "$(azureServiceConnection)"
               appName: "$(appName)"
