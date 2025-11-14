@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     chroma_tenant: Optional[str] = Field(default=None, env="CHROMA_TENANT")
     chroma_database: Optional[str] = Field(default=None, env="CHROMA_DATABASE")
     chroma_server_url: Optional[str] = Field(default=None, env="CHROMA_SERVER_URL")
+    chroma_base_url: str = Field(default="https://api.trychroma.com", env="CHROMA_BASE_URL")
+    chroma_ssl: bool = Field(default=True, env="CHROMA_SSL")
 
     sql_server: Optional[str] = Field(default=None, env="SQL_SERVER")
     sql_database: Optional[str] = Field(default=None, env="SQL_DATABASE")
