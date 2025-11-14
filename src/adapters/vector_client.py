@@ -3,8 +3,6 @@ import logging
 from typing import Optional
 
 from dotenv import load_dotenv
-import chromadb
-from chromadb import Settings
 
 load_dotenv()
 
@@ -12,13 +10,27 @@ logger = logging.getLogger(__name__)
 
 PERSIST_DIR = os.path.abspath(os.getenv("CHROMA_PERSIST_DIR", "./chroma"))
 
-_client: Optional[chromadb.api.ClientAPI] = None
+_client: Optional[object] = None
 _mode: str = "unknown"
 
 
 def initialize_client():
     """Initialize Chroma client: Cloud → HTTP server → local persistent."""
     global _client, _mode
+    
+    # Import chromadb here to delay the SQLite version check
+    try:
+        import chromadb
+        from chromadb import Settings
+    except RuntimeError as e:
+        if "sqlite3" in str(e).lower():
+            logger.warning(
+                f"SQLite version issue detected: {e}. "
+                "Attempting to use DuckDB backend instead..."
+            )
+            # Continue to try DuckDB fallback below
+        else:
+            raise
 
     cloud_api_key = os.getenv("CHROMA_API_KEY")
     cloud_tenant = os.getenv("CHROMA_TENANT")
@@ -28,6 +40,9 @@ def initialize_client():
 
     try:
         if cloud_api_key and cloud_db:
+            import chromadb
+            from chromadb import Settings
+            
             kwargs = {
                 "api_key": cloud_api_key,
                 "database": cloud_db,
@@ -45,6 +60,8 @@ def initialize_client():
             )
 
         elif server_url:
+            import chromadb
+            from chromadb import Settings
             from urllib.parse import urlparse
 
             parsed = urlparse(server_url)
@@ -59,15 +76,22 @@ def initialize_client():
 
         else:
             os.makedirs(PERSIST_DIR, exist_ok=True)
-            _client = chromadb.PersistentClient(
-                path=PERSIST_DIR,
-                settings=Settings(
+
+            # ✅ Use DuckDB + Parquet backend instead of SQLite
+            from chromadb import Client
+            from chromadb.config import Settings
+
+            _client = Client(
+                Settings(
+                    chroma_db_impl="duckdb+parquet",
+                    persist_directory=PERSIST_DIR,
                     anonymized_telemetry=False,
                     allow_reset=True,
-                ),
+                )
             )
+
             _mode = "local"
-            logger.info(f"Using local Chroma at {PERSIST_DIR}")
+            logger.info(f"Using local Chroma (DuckDB backend) at {PERSIST_DIR}")
 
         return _client
 
