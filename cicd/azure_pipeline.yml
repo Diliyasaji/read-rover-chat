@@ -18,9 +18,9 @@ variables:
 
 stages:
 
-# -------------------------------
+# =========================================================
 #  BUILD STAGE
-# -------------------------------
+# =========================================================
 - stage: Build
   displayName: "Build & Package"
   jobs:
@@ -37,27 +37,33 @@ stages:
 
     - script: |
         set -e
-        echo "🧹 Cleaning previous package"
+
+        echo "🧹 Cleaning previous package directory..."
         rm -rf packaged_app
-        mkdir packaged_app
+        mkdir -p packaged_app
 
-        echo "⬆️ Installing deps"
+        echo "⬆️ Installing dependencies into packaged_app/site-packages..."
+        mkdir -p packaged_app/site-packages
         python -m pip install --upgrade pip
-        python -m pip install -r requirements.txt -t packaged_app/
+        python -m pip install -r requirements.txt -t packaged_app/site-packages
 
-        echo "📁 Copying application code"
+        echo "📁 Copying application files..."
         cp -R src packaged_app/src
         cp -R scripts packaged_app/scripts
-        cp -R tests packaged_app/tests || true
+        cp -R websocket_test.html packaged_app/ || true
+
         cp main.py packaged_app/
         cp app.py packaged_app/
         cp requirements.txt packaged_app/
         cp README.md packaged_app/ || true
 
-      displayName: "Package application"
+        echo "✅ Build packaging completed."
+
+      displayName: "Package Application & Dependencies"
+
 
     - task: ArchiveFiles@2
-      displayName: "Create deployment ZIP"
+      displayName: "Create Deployment ZIP"
       inputs:
         rootFolderOrFile: "packaged_app/"
         includeRootFolder: false
@@ -68,11 +74,12 @@ stages:
     - publish: "$(Build.ArtifactStagingDirectory)/$(artifactName).zip"
       artifact: "$(artifactName)"
 
-# -------------------------------
+
+# =========================================================
 #  DEPLOY STAGE
-# -------------------------------
+# =========================================================
 - stage: Deploy
-  displayName: "Deploy to Azure App Service"
+  displayName: "Deploy to Azure Web App"
   dependsOn: Build
 
   jobs:
@@ -90,7 +97,7 @@ stages:
             artifact: $(artifactName)
 
           - task: AzureWebApp@1
-            displayName: "Deploy ZIP"
+            displayName: "Deploy ZIP to Azure App Service"
             inputs:
               azureSubscription: "$(azureServiceConnection)"
               appType: "webAppLinux"
@@ -98,7 +105,7 @@ stages:
               package: "$(Pipeline.Workspace)/$(artifactName)/$(artifactName).zip"
 
           - task: AzureAppServiceSettings@1
-            displayName: "Set startup command"
+            displayName: "Set Startup Command"
             inputs:
               azureSubscription: "$(azureServiceConnection)"
               appName: "$(appName)"
@@ -106,7 +113,7 @@ stages:
                 [
                   {
                     "name": "STARTUP_COMMAND",
-                    "value": "uvicorn main:app --host 0.0.0.0 --port 8000",
+                    "value": "python -m uvicorn main:app --host 0.0.0.0 --port 8000",
                     "slotSetting": false
                   }
                 ]
