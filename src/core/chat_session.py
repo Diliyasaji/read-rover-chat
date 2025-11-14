@@ -81,6 +81,15 @@ class ChatSessionManager:
         for sid in expired_ids:
             del self.sessions[sid]
         
+        # Also cleanup sessions with excessive memory usage
+        large_sessions = [
+            sid for sid, session in self.sessions.items()
+            if len(session.messages) > session.max_history * 2  # Safety check
+        ]
+        
+        for sid in large_sessions:
+            self.sessions[sid].messages = self.sessions[sid].messages[-self.sessions[sid].max_history:]
+        
         return len(expired_ids)
     
     def get_session_count(self) -> int:

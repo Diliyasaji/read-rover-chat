@@ -75,18 +75,19 @@ async def cleanup_expired_sessions():
 
 @router.websocket("/chat/ws")
 async def websocket_chat(websocket: WebSocket):
-    """WebSocket endpoint for real-time chat with RAG streaming and memory."""
+    """WebSocket endpoint for real-time chat with LangGraph memory."""
     await websocket.accept()
     
-    # Create or get chat session for this WebSocket connection
-    session = session_manager.get_or_create_session()
-    print(f"💬 New WebSocket session: {session.session_id}")
+    # Generate unique thread ID for this WebSocket connection
+    import uuid
+    thread_id = str(uuid.uuid4())
+    print(f"💬 New WebSocket session: {thread_id}")
     
     # Send session info to client
     await websocket.send_text(json.dumps({
         "type": "session_started",
-        "session_id": session.session_id,
-        "message": f"Chat session started. I'll remember our conversation!"
+        "session_id": thread_id,
+        "message": f"Chat session started with LangGraph memory!"
     }))
     
     try:
@@ -103,10 +104,7 @@ async def websocket_chat(websocket: WebSocket):
                 continue
             
             query = message_data["query"]
-            print(f"📨 WebSocket query: {query} [Session: {session.session_id[:8]}...]")
-            
-            # Add user message to chat history
-            session.add_message("user", query)
+            print(f"📨 WebSocket query: {query} [Thread: {thread_id[:8]}...]")
             
             # Send acknowledgment that we received the query
             await websocket.send_text(json.dumps({
@@ -114,13 +112,10 @@ async def websocket_chat(websocket: WebSocket):
                 "query": query
             }))
             
-            # Get chat history for context
-            chat_history = session.get_history_for_llm(max_exchanges=3)
-            
-            # Send streaming response
+            # Send streaming response using LangGraph memory
             full_response = ""
             try:
-                for chunk in ask_stream(query, chat_history[:-1]):  # Exclude current query from history
+                for chunk in ask_stream(query, thread_id):
                     full_response += chunk
                     await websocket.send_text(json.dumps({
                         "type": "chunk",
@@ -130,17 +125,19 @@ async def websocket_chat(websocket: WebSocket):
                     # Small delay to prevent overwhelming the client
                     await asyncio.sleep(0.01)
                 
-                # Add assistant response to chat history
-                session.add_message("assistant", full_response)
+                # Get message count from LangGraph state
+                from src.rag.pipeline import get_chat_history
+                history = get_chat_history(thread_id)
+                message_count = len(history)
                 
                 # Send completion message with session info
                 await websocket.send_text(json.dumps({
                     "type": "complete",
                     "query": query,
-                    "session_id": session.session_id,
-                    "message_count": len(session.messages)
+                    "session_id": thread_id,
+                    "message_count": message_count
                 }))
-                print(f"✅ Completed response for: {query[:50]}{'...' if len(query) > 50 else ''} [Messages: {len(session.messages)}]")
+                print(f"✅ Completed response for: {query[:50]}{'...' if len(query) > 50 else ''} [Messages: {message_count}]")
                 
             except Exception as e:
                 await websocket.send_text(json.dumps({

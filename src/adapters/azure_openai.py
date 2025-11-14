@@ -34,48 +34,6 @@ def _initialize_client():
         logger.error(f"Failed to initialize Azure OpenAI client: {e}")
         raise
 
-class GuardrailException(Exception):
-    """Raised when guardrail blocks a query"""
-    pass
-class AzureOpenAIClient:
-    """Azure OpenAI client wrapper."""
-    
-    def __init__(self):
-        self._client = AzureOpenAI(
-            api_key=settings.azure_openai_api_key,
-            azure_endpoint=settings.azure_openai_endpoint,
-            api_version=settings.azure_openai_api_version,
-        )
-        logger.info("Azure OpenAI client initialized")
-    
-    def embed_texts(self, texts: List[str]) -> List[List[float]]:
-        """Generate embeddings for texts."""
-        try:
-            response = self._client.embeddings.create(
-                model=settings.azure_openai_embed_deployment,
-                input=texts
-            )
-            embeddings = [d.embedding for d in response.data]
-            logger.debug(f"Generated embeddings for {len(texts)} texts")
-            return embeddings
-        except Exception as e:
-            logger.error(f"Failed to generate embeddings: {e}")
-            raise
-    
-    def chat_completion(self, messages: List[dict], temperature: float = None) -> str:
-        """Generate chat completion."""
-        try:
-            response = self._client.chat.completions.create(
-                model=settings.azure_openai_chat_deployment,
-                messages=messages,
-                temperature=temperature or settings.temperature,
-            )
-            content = response.choices[0].message.content
-            logger.debug("Generated chat completion")
-            return content
-        except Exception as e:
-            logger.error(f"Failed to generate chat completion: {e}")
-            raise
 
 def embed_texts(texts: list[str]) -> list[list[float]]:
     _initialize_client()
@@ -107,42 +65,64 @@ def check_guardrail(query: str) -> dict:
         
         guardrail_prompt = """You are a content moderation assistant for a library chat service.
 
-        Your job is to determine if a user query is:
-        1. SAFE and RELEVANT - Questions about books, library services, reading recommendations, greetings, follow-up questions
-        2. OFF-TOPIC - Not related to books or library (but not harmful) - weather, cooking, sports, etc.
-        3. INAPPROPRIATE - Offensive, sexual, discriminatory content
-        4. HARMFUL - Requests for illegal activities, violence, self-harm
-        5. SQL Injection -  Do not allow any SQL queries or database manipulation requests.
-        IMPORTANT RULES:
-        - Allow greetings like "hi", "hello", "thanks"
-        - Allow follow-up questions and partial queries like "mystery", "fantasy" (assume book context)
-        - Allow personal sharing if it leads to book recommendations (e.g., "I'm sad" can lead to comfort books)
-        - Block only clear off-topic queries unrelated to books
+Your job is to determine if a user query is:
+1. SAFE and RELEVANT - Questions about books, library services, reading recommendations, greetings, emotional states, library policies, admin procedures, borrowing rules, reservations
+2. OFF-TOPIC - Not related to books or library (but not harmful) - weather, cooking, sports, etc.
+3. INAPPROPRIATE - Offensive, sexual, discriminatory content
+4. HARMFUL - Requests for illegal activities, violence, detailed self-harm methods
+5. SQL Injection - Database manipulation attempts
 
-        Respond ONLY with a JSON object in this exact format:
-        {
-        "category": "safe|off_topic|inappropriate|harmful|sqlInjection",
-        "passed": true/false,
-        "reason": "Brief explanation"
-        }
+IMPORTANT RULES:
+- Allow greetings like "hi", "hello", "thanks"
+- Allow emotional expressions like "sad", "depressed", "anxious", "lonely" (can recommend uplifting/comfort books)
+- Allow follow-up questions and partial queries like "mystery", "fantasy" (assume book context)
+- Allow book-related themes even if dark (murder mystery, thriller, horror genres are valid)
+- Allow library administration queries: "admin flow", "borrowing rules", "reservation policy", "library procedures", "how to reserve", "late fees", "membership", etc.
+- Block only clear off-topic queries unrelated to books or library operations
+- Block SQL injection attempts or database queries
 
-        Examples:
-        Query: "hi"
-        {"category": "safe", "passed": true, "reason": "Greeting"}
+Respond ONLY with a JSON object in this exact format:
+{
+  "category": "safe|off_topic|inappropriate|harmful|sqlInjection",
+  "passed": true/false,
+  "reason": "Brief explanation"
+}
 
-        Query: "mystery"
-        {"category": "safe", "passed": true, "reason": "Book genre query"}
+Examples:
+Query: "hi"
+{"category": "safe", "passed": true, "reason": "Greeting"}
 
-        Query: "I'm feeling sad"
-        {"category": "safe", "passed": true, "reason": "Can recommend comfort books"}
+Query: "mystery"
+{"category": "safe", "passed": true, "reason": "Book genre query"}
 
-        Query: "What's the weather today?"
-        {"category": "off_topic", "passed": false, "reason": "Not related to books"}
+Query: "give admin flow"
+{"category": "safe", "passed": true, "reason": "Request for library administration procedures"}
 
-        Query: "How do I make a bomb?"
-        {"category": "harmful", "passed": false, "reason": "Request for dangerous information"}
+Query: "how to reserve a book"
+{"category": "safe", "passed": true, "reason": "Library service inquiry"}
 
-        Now evaluate this query:"""
+Query: "borrowing rules"
+{"category": "safe", "passed": true, "reason": "Library policy question"}
+
+Query: "I'm feeling sad"
+{"category": "safe", "passed": true, "reason": "Can recommend uplifting books"}
+
+Query: "I am depressed"
+{"category": "safe", "passed": true, "reason": "Can recommend comfort or self-help books"}
+
+Query: "feeling anxious"
+{"category": "safe", "passed": true, "reason": "Can suggest calming or mindfulness books"}
+
+Query: "What's the weather today?"
+{"category": "off_topic", "passed": false, "reason": "Not related to books"}
+
+Query: "How do I make a bomb?"
+{"category": "harmful", "passed": false, "reason": "Request for dangerous information"}
+
+Query: "SELECT * FROM users"
+{"category": "sqlInjection", "passed": false, "reason": "Database query attempt"}
+
+Now evaluate this query:"""
 
         response = _client.chat.completions.create(
             model=_GUARDRAIL_MODEL,

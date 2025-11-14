@@ -77,21 +77,13 @@ def initialize_client():
         else:
             os.makedirs(PERSIST_DIR, exist_ok=True)
 
-            # ✅ Use DuckDB + Parquet backend instead of SQLite
-            from chromadb import Client
-            from chromadb.config import Settings
+            # Use new PersistentClient API (ChromaDB 0.4+)
+            from chromadb import PersistentClient
 
-            _client = Client(
-                Settings(
-                    chroma_db_impl="duckdb+parquet",
-                    persist_directory=PERSIST_DIR,
-                    anonymized_telemetry=False,
-                    allow_reset=True,
-                )
-            )
+            _client = PersistentClient(path=PERSIST_DIR)
 
             _mode = "local"
-            logger.info(f"Using local Chroma (DuckDB backend) at {PERSIST_DIR}")
+            logger.info(f"Using local Chroma (PersistentClient) at {PERSIST_DIR}")
 
         return _client
 

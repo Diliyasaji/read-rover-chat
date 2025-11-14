@@ -9,13 +9,16 @@ def debug_print(*args, **kwargs):
     if DEBUG_RAG:
         print("[DEBUG]", *args, **kwargs)
 
-from typing import TypedDict
-from langgraph.graph import StateGraph
+from typing import TypedDict, Annotated
+from langgraph.graph import StateGraph, add_messages
+from langgraph.graph.message import AnyMessage
+from langgraph.checkpoint.memory import MemorySaver
 
-from adapters.vector_client import get_collection
-from adapters.azure_openai import embed_texts, check_guardrail, get_client, get_main_model, GuardrailException
+from src.adapters.vector_client import get_collection
+from src.adapters.azure_openai import get_client, get_main_model, embed_texts, check_guardrail
 from src.core.config import settings
 from src.core.logger import get_logger
+from src.core.chat_session import session_manager
 
 logger = get_logger(__name__)
 
@@ -37,20 +40,20 @@ def node_guardrail(state: ChatState):
         
         if not result["passed"]:
             # Query blocked by guardrail
-            print(f"Query blocked: {result['reason']}")
+            print(f"🚫 Query blocked: {result['reason']}")
             return {
                 "guardrail_passed": False,
                 "guardrail_reason": result["reason"],
                 "answer": f"I apologize, but I cannot process this request. Reason: {result['reason']}"
             }
         
-        print(f"Query passed guardrail: {result['category']}")
+        print(f"✅ Query passed guardrail: {result['category']}")
         return {
             "guardrail_passed": True,
             "guardrail_reason": result["reason"]
         }
     except Exception as e:
-        print(f" Guardrail check failed: {e}")
+        print(f"⚠️ Guardrail check failed: {e}")
         return {
             "guardrail_passed": True,
             "guardrail_reason": f"Guardrail error: {str(e)}"
@@ -62,25 +65,58 @@ def node_retrieve(state: ChatState):
         return {}
     
     try:
-        col = get_collection("readrover-books")
-        qv = embed_texts([state["query"]])[0]
-        res = col.query(query_embeddings=[qv], n_results=5)
+        query = state["query"]
+        qv = embed_texts([query])[0]
         
-        docs = res.get("documents", [[]])
-        metas = res.get("metadatas", [[]])
+        # Retrieve from books collection
+        books_col = get_collection("readrover-books")
+        books_res = books_col.query(query_embeddings=[qv], n_results=3)
         
-        if not docs or not docs[0]:
-            context = "No relevant documents found in the knowledge base."
-        else:
-            docs_list = docs[0] if isinstance(docs[0], list) else docs
-            metas_list = metas[0] if isinstance(metas[0], list) else metas
+        # Retrieve from knowledge/documentation collection
+        knowledge_col = get_collection("readrover-knowledge")
+        knowledge_res = knowledge_col.query(query_embeddings=[qv], n_results=3)
+        
+        # Format books context
+        books_docs = books_res.get("documents", [[]])
+        books_metas = books_res.get("metadatas", [[]])
+        books_context = ""
+        
+        if books_docs and books_docs[0]:
+            books_list = books_docs[0] if isinstance(books_docs[0], list) else books_docs
+            books_meta_list = books_metas[0] if isinstance(books_metas[0], list) else books_metas
             
-            context = "\n\n".join(
-                f"[{m.get('source', 'doc') if m else 'doc'}#{m.get('chunk', 0) if m else 0}] {d}" 
-                for d, m in zip(docs_list, metas_list)
+            books_context = "### Books ###\n" + "\n\n".join(
+                f"[Book: {m.get('title', 'Unknown') if m else 'Unknown'}] {d}" 
+                for d, m in zip(books_list, books_meta_list)
             )
         
-        return {"context": context}
+        # Format knowledge/documentation context
+        knowledge_docs = knowledge_res.get("documents", [[]])
+        knowledge_metas = knowledge_res.get("metadatas", [[]])
+        knowledge_context = ""
+        
+        if knowledge_docs and knowledge_docs[0]:
+            knowledge_list = knowledge_docs[0] if isinstance(knowledge_docs[0], list) else knowledge_docs
+            knowledge_meta_list = knowledge_metas[0] if isinstance(knowledge_metas[0], list) else knowledge_metas
+            
+            knowledge_context = "### Documentation ###\n" + "\n\n".join(
+                f"[Doc: {m.get('source', 'doc') if m else 'doc'}#{m.get('chunk', 0) if m else 0}] {d}" 
+                for d, m in zip(knowledge_list, knowledge_meta_list)
+            )
+        
+        # Combine both contexts
+        combined_context = ""
+        if books_context:
+            combined_context += books_context
+        if knowledge_context:
+            if combined_context:
+                combined_context += "\n\n"
+            combined_context += knowledge_context
+        
+        if not combined_context:
+            combined_context = "No relevant documents found in the knowledge base."
+        
+        return {"context": combined_context}
     except Exception as e:
         debug_print(f"Error in node_retrieve: {e}")
         return {"context": f"Error retrieving context: {str(e)}"}
@@ -113,10 +149,12 @@ def node_generate_stream(state: ChatState):
         return
     
     try:
-        print("Starting node_generate_stream with GPT-4o")
+        debug_print("Starting node_generate_stream with GPT-4o")
         system_prompt = """You are a helpful library assistant for ReadRover. 
 Use only the provided context to answer questions about books.
 Be friendly, concise, and helpful."""
+        
+        user_prompt = f"Question: {state['query']}\n\nContext:\n{state['context']}"
         
         # Build conversation with history
         messages = [{"role": "system", "content": system_prompt}]
@@ -124,10 +162,11 @@ Be friendly, concise, and helpful."""
         # Add chat history for context
         chat_history = state.get('chat_history', [])
         for msg in chat_history[-6:]:  # Keep last 6 messages (3 exchanges) for context
-            messages.append(msg)
+            # Validate message format
+            if isinstance(msg, dict) and 'role' in msg and 'content' in msg:
+                messages.append({"role": msg["role"], "content": msg["content"]})
         
         # Add current context and query
-        user_prompt = f"Context from documents:\n{state['context']}\n\nQuestion: {state['query']}"
         messages.append({"role": "user", "content": user_prompt})
         
         stream = client.chat.completions.create(
@@ -176,63 +215,119 @@ def ask(query: str) -> str:
         "context": "", 
         "answer": "",
         "guardrail_passed": True,
-        "guardrail_reason": ""
+        "guardrail_reason": "",
+        "chat_history": []
     })
     return result["answer"]
 
-def ask_stream(query: str,chat_history=None):
+
+def ask_stream(query: str, session_id: str = None):
     """Stream-enabled version with guardrail check first"""
     try:
-        print(f"🚀 Starting ask_stream for query: {query}")
+        debug_print(f"🚀 Starting ask_stream for query: {query}")
+        
+        # Get or create session
+        session = session_manager.get_or_create_session(session_id) if session_id else None
+        chat_history = session.get_history_for_llm() if session else []
         
         # Step 1: Guardrail check with GPT-4o-mini
-        print("🛡️ Step 1: Guardrail check...")
+        print("Step 1: Guardrail check")
         guardrail_result = check_guardrail(query)
         
         if not guardrail_result["passed"]:
-            print(f"🚫 Query blocked by guardrail: {guardrail_result['reason']}")
-            yield f"I apologize, but I cannot process this request. "
-            yield f"Reason: {guardrail_result['reason']}"
+            # Query blocked - yield rejection message
+            print(f"🚫 Blocked: {guardrail_result['reason']}")
+            yield f"I apologize, but I cannot process this request. Reason: {guardrail_result['reason']}"
             return
         
         print(f"✅ Guardrail passed: {guardrail_result['category']}")
         
-        # Step 2: Retrieve context
-        print("📚 Step 2: Retrieving context from ChromaDB...")
-        col = get_collection("readrover-books")
-        qv = embed_texts([query])[0]
-        res = col.query(query_embeddings=[qv], n_results=5)
-        
-        # Safe access to documents and metadatas
-        docs = res.get("documents", [[]])
-        metas = res.get("metadatas", [[]])
-        
-        # Check if we have any results
-        if not docs or not docs[0]:
-            context = "No relevant documents found in the knowledge base."
-        else:
-            docs_list = docs[0] if isinstance(docs[0], list) else docs
-            metas_list = metas[0] if isinstance(metas[0], list) else metas
+        # Step 2: Retrieve context from both collections
+        print("Step 2: Retrieving context from vector DB")
+        try:
+            qv = embed_texts([query])[0]
             
-            context = "\n\n".join(
-                f"[{m.get('source', 'doc') if m else 'doc'}#{m.get('chunk', 0) if m else 0}] {d}" 
-                for d, m in zip(docs_list, metas_list)
-            )
+            # Retrieve from books collection
+            books_col = get_collection("readrover-books")
+            books_res = books_col.query(query_embeddings=[qv], n_results=3)
+            
+            # Retrieve from knowledge/documentation collection
+            knowledge_col = get_collection("readrover-knowledge")
+            knowledge_res = knowledge_col.query(query_embeddings=[qv], n_results=3)
+            
+            # Format books context
+            books_docs = books_res.get("documents", [[]])
+            books_metas = books_res.get("metadatas", [[]])
+            books_context = ""
+            
+            if books_docs and books_docs[0]:
+                books_list = books_docs[0] if isinstance(books_docs[0], list) else books_docs
+                books_meta_list = books_metas[0] if isinstance(books_metas[0], list) else books_metas
+                
+                books_context = "### Books ###\n" + "\n\n".join(
+                    f"[Book: {m.get('title', 'Unknown') if m else 'Unknown'}] {d}" 
+                    for d, m in zip(books_list, books_meta_list)
+                )
+            
+            # Format knowledge/documentation context
+            knowledge_docs = knowledge_res.get("documents", [[]])
+            knowledge_metas = knowledge_res.get("metadatas", [[]])
+            knowledge_context = ""
+            
+            if knowledge_docs and knowledge_docs[0]:
+                knowledge_list = knowledge_docs[0] if isinstance(knowledge_docs[0], list) else knowledge_docs
+                knowledge_meta_list = knowledge_metas[0] if isinstance(knowledge_metas[0], list) else knowledge_metas
+                
+                knowledge_context = "### Documentation ###\n" + "\n\n".join(
+                    f"[Doc: {m.get('source', 'doc') if m else 'doc'}#{m.get('chunk', 0) if m else 0}] {d}" 
+                    for d, m in zip(knowledge_list, knowledge_meta_list)
+                )
+            
+            # Combine both contexts
+            context = ""
+            if books_context:
+                context += books_context
+            if knowledge_context:
+                if context:
+                    context += "\n\n"
+                context += knowledge_context
+            
+            if not context:
+                context = "No relevant documents found in the knowledge base."
+            
+            print(f"📚 Retrieved context: {len(context)} chars")
+        except Exception as e:
+            debug_print(f"Error retrieving context: {e}")
+            context = "Error retrieving context from database."
         
-        # Create state for streaming with chat history
+        # Step 3: Stream generation with GPT-4o
+        print("Step 3: Streaming response with GPT-4o")
         state = {
-            "query": query, 
-            "context": context, 
+            "query": query,
+            "context": context,
             "answer": "",
             "guardrail_passed": True,
             "guardrail_reason": guardrail_result["reason"],
-            "chat_history": chat_history or []
+            "chat_history": chat_history
         }
         
-        # Stream the response
+        # Collect full response while streaming
+        full_response = ""
         for chunk in node_generate_stream(state):
+            full_response += chunk
             yield chunk
+        
+        # Store the conversation in session history
+        if session:
+            session.add_message("user", query)
+            session.add_message("assistant", full_response)
             
     except Exception as e:
-        print(f"❌ Error in ask_stream: {e}")
-        yield f"Error processing query: {str(e)}"
+        debug_print(f"Error in ask_stream: {e}")
+        yield f"Error processing request: {str(e)}"
+
+
+def get_chat_history(session_id: str) -> list:
+    """Get chat history for a session"""
+    session = session_manager.get_or_create_session(session_id)
+    return session.get_history_for_llm()
