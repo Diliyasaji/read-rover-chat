@@ -34,7 +34,7 @@ stages:
     - script: |
         python -m pip install --upgrade pip
         python -m pip install -r requirements.txt -t packaged_app/
-        cp -R * packaged_app/
+        rsync -av --exclude="packaged_app" --exclude=".*" ./ packaged_app/
       displayName: "Vendor dependencies into packaged_app/"
 
     - task: ArchiveFiles@2
