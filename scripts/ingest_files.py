@@ -12,6 +12,11 @@ def read_txt(p):
     return open(p, "r", encoding="utf-8").read()
 
 
+<<<<<<< HEAD
+=======
+def read_txt(p):  
+    return open(p,"r",encoding="utf-8").read()
+>>>>>>> d417ace10c31f474d0208a5b66a0ed4742635fc9
 def read_docx(p):
     from docx import Document
     return "\n".join([x.text for x in Document(p).paragraphs if x.text])

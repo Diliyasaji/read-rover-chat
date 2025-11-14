@@ -39,9 +39,77 @@
     <div id="status">Status: Disconnected</div>
 </div>
 
+<<<<<<< HEAD
 <script>
     let ws = null;
     let currentResponseId = null;
+=======
+        function connect() {
+            ws = new WebSocket('ws://localhost:8000/v1/chat/ws');
+            
+            ws.onopen = function(event) {
+                updateStatus('Connected');
+                addMessage('System', 'Connected to ReadRover Chat Service', 'system');
+            };
+            
+            ws.onmessage = function(event) {
+                const data = JSON.parse(event.data);
+                
+                switch(data.type) {
+                    case 'session_started':
+                        updateStatus(`Connected (Session: ${data.session_id.substring(0,8)}...)`);
+                        break;
+                    
+                    case 'welcome':
+                        // Display the chatbot's welcome message
+                        addMessage('Assistant', data.content, 'assistant');
+                        break;
+                        
+                    case 'query_received':
+                        addMessage('System', `Processing: "${data.query}"`, 'system');
+                        currentResponse = '';
+                        // Create unique ID for this response
+                        messageCounter++;
+                        break;
+                        
+                    case 'chunk':
+                        const uniqueId = `response-${messageCounter}`;
+                        const existingMsg = document.getElementById(uniqueId);
+                        
+                        if (!existingMsg) {
+                            // First chunk - create a new assistant message
+                            addMessage('Assistant', data.full_response, 'assistant', uniqueId);
+                        } else {
+                            // Update the existing assistant message with the full response so far
+                            updateCurrentResponse(data.full_response, messageCounter);
+                        }
+                        currentResponse = data.full_response;
+                        break;
+                        
+                    case 'complete':
+                        // Response is complete - show system message with session info
+                        const msgCount = data.message_count || 0;
+                        addMessage('System', `Response complete (${msgCount} messages in session)`, 'system');
+                        currentResponse = ''; // Reset for next query
+                        break;
+                        
+                    case 'error':
+                        addMessage('Error', data.message, 'error');
+                        break;
+                }
+            };
+            
+            ws.onclose = function(event) {
+                updateStatus('Disconnected');
+                addMessage('System', 'Disconnected from server', 'system');
+            };
+            
+            ws.onerror = function(error) {
+                updateStatus('Error');
+                addMessage('Error', 'WebSocket error occurred', 'error');
+            };
+        }
+>>>>>>> d417ace10c31f474d0208a5b66a0ed4742635fc9
 
     function connect() {
         ws = new WebSocket("ws://localhost:8000/v1/chat/ws");
