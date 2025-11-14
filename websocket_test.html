@@ -63,7 +63,6 @@
                         break;
                     
                     case 'welcome':
-                        // Display the chatbot's welcome message
                         addMessage('Assistant', data.content, 'assistant');
                         break;
                         
@@ -84,10 +83,8 @@
                             if (data.streaming) {
                                 // Streaming chunk
                                 if (!existingMsg) {
-                                    // First chunk - create a new assistant message
                                     addMessage('Assistant', data.content, 'assistant', uniqueId);
                                 } else {
-                                    // Update the existing assistant message with the full response so far
                                     updateCurrentResponse(data.content, messageCounter);
                                 }
                                 currentResponse = data.content;
@@ -103,7 +100,7 @@
                                 if (data.metadata && data.metadata.message_count) {
                                     addMessage('System', `Response complete (${data.metadata.message_count} messages in session)`, 'system');
                                 }
-                                currentResponse = ''; // Reset for next query
+                                currentResponse = '';
                             }
                         }
                         break;

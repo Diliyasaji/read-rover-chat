@@ -18,7 +18,6 @@ async def chat(request: ChatRequest):
     logger.info(f"Processing chat request {request_id}: {request.query[:100]}...")
     
     try:
-        # Validate request
         if not request.query or not request.query.strip():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -38,7 +37,7 @@ async def chat(request: ChatRequest):
             query=request.query,
             answer=result["answer"],
             context=result.get("context", ""),
-            sources=[]  # TODO: Extract sources from context
+            sources=[] 
         )
         
     except HTTPException:
@@ -78,7 +77,6 @@ async def websocket_chat(websocket: WebSocket):
     session_id = str(uuid.uuid4())
     print(f"💬 New WebSocket session: {session_id}")
     
-    # Send welcome message from the chatbot
     welcome_message = "👋 Hello! I'm Lexi, your library assistant. How can i help you today?"
     await websocket.send_text(json.dumps({
         "type": "welcome",
@@ -88,11 +86,9 @@ async def websocket_chat(websocket: WebSocket):
     
     try:
         while True:
-            # Receive message from client
             data = await websocket.receive_text()
             message_data = json.loads(data)
 
-            # Ensure that the message contains a query
             if "query" not in message_data:
                 await websocket.send_text(json.dumps({
                     "type": "error",
@@ -103,7 +99,6 @@ async def websocket_chat(websocket: WebSocket):
             query = message_data["query"]
             print(f"📨 WebSocket query: {query} [Session: {session_id[:8]}...]")
             
-            # Send acknowledgment that we received the query
             await websocket.send_text(json.dumps({
                 "type": "message_received",
                 "role": "user",
@@ -111,13 +106,11 @@ async def websocket_chat(websocket: WebSocket):
                 "session_id": session_id
             }))
             
-            # Process the query and send a streaming response
             full_response = ""
             try:
                 # Start sending chunks to the client as the response is processed
                 for chunk in ask_stream(query, session_id):
                     full_response += chunk
-                    # Send a chunk to the client
                     await websocket.send_text(json.dumps({
                         "type": "message",
                         "role": "assistant",
@@ -149,7 +142,6 @@ async def websocket_chat(websocket: WebSocket):
                 print(f" Completed response for: {query[:50]}{'...' if len(query) > 50 else ''} [Messages: {message_count}]")
                 
             except Exception as e:
-                # Send error response if something goes wrong during streaming
                 await websocket.send_text(json.dumps({
                     "type": "error",
                     "message": f"Error processing query: {str(e)}"
