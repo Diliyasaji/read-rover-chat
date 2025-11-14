@@ -1,39 +1,29 @@
-# src/agents/engine.py
 from __future__ import annotations
 from typing import Dict, Optional, Callable, List
 from pydantic import BaseModel
 from dataclasses import dataclass
-from core.logger import get_logger
+from src.core.logger import get_logger
 
 log = get_logger(__name__)
 
-# --- Errors ---
 class NodeExecutionError(Exception):
     pass
 
 class GraphConfigError(Exception):
     pass
 
-# --- NodeOutput (generic pydantic model) ---
 class NodeOutput(BaseModel):
     class Config:
         extra = "allow"
 
-# Node interface
 class BaseNode:
     name: str
-
     def __init__(self, name: str):
         self.name = name
 
     def process(self, state: BaseModel) -> NodeOutput:
-        """
-        Process the current state and return NodeOutput (pydantic model).
-        Must be overridden by concrete nodes.
-        """
         raise NotImplementedError
 
-# Edge dataclass for graph config
 @dataclass
 class Edge:
     dst: str
@@ -41,79 +31,49 @@ class Edge:
 
 class Engine:
     """
-    Declarative Engine that executes nodes according to edges.
-    - nodes: mapping id -> BaseNode
-    - graph: mapping src_id -> list[Edge]
-    - entry: id of entry node
+    Simple linear engine: entry node -> sequential per graph edges (no dynamic predicate logic).
+    Graph is provided as dict(node_name -> list[Edge]).
     """
-
     def __init__(self, nodes: Dict[str, BaseNode], graph: Dict[str, List[Edge]], entry: str):
         self.nodes = nodes
         self.graph = graph
         self.entry = entry
 
     def run(self, state: BaseModel, max_steps: int = 50) -> BaseModel:
-        """
-        Deterministic execution: start at `entry`, execute node.process(state),
-        merge NodeOutput into state, then pick first outgoing edge whose predicate(state) is True or unconditional.
-        Stops when no next node or when max_steps is reached.
-        """
         current = self.entry
         steps = 0
-        visited: List[str] = []
+        visited = []
 
         while current:
-            steps += 1
             if steps > max_steps:
-                raise NodeExecutionError("Max graph steps exceeded")
+                raise NodeExecutionError("Graph exceeded max steps.")
 
+            steps += 1
             node = self.nodes.get(current)
-            if node is None:
+            if not node:
                 raise GraphConfigError(f"Node not found: {current}")
 
-            log.info("Executing node %s", node.name)
-            try:
-                out = node.process(state)
-            except Exception as e:
-                log.exception("Node %s failed", node.name)
-                raise NodeExecutionError(f"Node {node.name} failed: {e}") from e
+            log.info(f"Executing node {node.name}")
+            state.active_node = node.name
+            out = node.process(state)
 
-            # validate output type
-            if not isinstance(out, NodeOutput):
-                raise NodeExecutionError(f"Node {node.name} must return NodeOutput (pydantic)")
-
-            # merge NodeOutput into state (pydantic-friendly)
+            # Merge NodeOutput into state (set attributes)
             for k, v in out.dict(exclude_none=True).items():
-                # if attribute exists on state, set it; otherwise attach dynamically
-                if hasattr(state, k):
-                    try:
-                        setattr(state, k, v)
-                    except Exception:
-                        state.__dict__[k] = v
-                else:
-                    state.__dict__[k] = v
+                setattr(state, k, v)
 
             visited.append(node.name)
+            state.visited_nodes = visited
 
-            # evaluate outgoing edges
-            edges = self.graph.get(current, [])
+            # Pick next (first) edge with predicate satisfied (or no predicate)
             next_node = None
-            for edge in edges:
-                pred = edge.predicate
-                try:
-                    take = True if pred is None else bool(pred(state))
-                except Exception:
-                    log.exception("Predicate evaluation failed for edge %s -> %s", current, edge.dst)
-                    take = False
-                if take:
+            for edge in self.graph.get(current, []):
+                if edge.predicate is None or edge.predicate(state):
                     next_node = edge.dst
                     break
 
             if not next_node:
-                log.debug("No outgoing edge selected from node %s; terminating", node.name)
                 break
 
             current = next_node
 
-        log.info("Graph finished; visited nodes: %s", visited)
         return state

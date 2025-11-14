@@ -8,45 +8,52 @@ import json
 
 async def chat_client():
     uri = "ws://localhost:8000/v1/chat/ws"
-    
+
     try:
         async with websockets.connect(uri) as websocket:
             print("Connected to ReadRover Chat Service")
             print("Type your questions (or 'quit' to exit):")
-            
+
             while True:
-                # Get user input
                 query = input("\nYou: ").strip()
-                
-                if query.lower() in ['quit', 'exit', 'q']:
+
+                if query.lower() in ["quit", "exit", "q"]:
+                    print("Exiting client...")
                     break
-                
+
                 if not query:
                     continue
-                
-                # Send query to server
+
+                # Send the query
                 await websocket.send(json.dumps({"query": query}))
-                print("Assistant: ", end="", flush=True)
-                
-                # Receive streaming response
-                full_response = ""
-                async for message in websocket:
-                    data = json.loads(message)
-                    
+                print("Assistant:", end=" ", flush=True)
+
+                while True:
+                    try:
+                        msg = await websocket.recv()
+                    except websockets.exceptions.ConnectionClosed:
+                        print("\n❌ Connection closed by server")
+                        return
+
+                    data = json.loads(msg)
+
                     if data["type"] == "chunk":
                         print(data["content"], end="", flush=True)
-                        full_response = data["full_response"]
+
                     elif data["type"] == "complete":
-                        print("\n")
+                        print("\n✔ Response complete\n")
                         break
+
                     elif data["type"] == "error":
-                        print(f"\nError: {data['message']}")
+                        print(f"\n❌ Error: {data['message']}")
                         break
-                        
-    except websockets.exceptions.ConnectionClosed:
-        print("Connection closed by server")
+
+                    # ignore unexpected WS messages
+                    else:
+                        pass
+
     except Exception as e:
-        print(f"Error: {e}")
+        print(f"❌ Unexpected error: {e}")
 
 if __name__ == "__main__":
     try:

@@ -1,124 +1,185 @@
 # src/agents/nodes/router.py
-from typing import Dict, Any
-from agents.state import ChatState
-from agents.engine import BaseNode, NodeOutput
-from core.logger import get_logger
+from __future__ import annotations
 import re
+from typing import Optional
+
+from src.agents.engine import BaseNode, NodeOutput
+from src.agents.state import ChatState
+from src.core.logger import get_logger
+from src.adapters.azure_openai import AzureOpenAIClient
 
 log = get_logger(__name__)
 
-# Intent constants
-INTENT_RECOMMEND = "BOOK_RECOMMENDATION"
-INTENT_AVAILABILITY = "BOOK_AVAILABILITY"
-INTENT_DUE_DATE = "DUE_DATE"
-INTENT_COPY_COUNT = "COPY_COUNT"
-INTENT_GENERAL = "GENERAL_QUERY"
+# Intent labels
+INTENT_RECOMMEND     = "BOOK_RECOMMENDATION"
+INTENT_AVAILABILITY  = "BOOK_AVAILABILITY"
+INTENT_DUE_DATE      = "DUE_DATE"
+INTENT_COPY_COUNT    = "COPY_COUNT"
+INTENT_DOCUMENTATION = "DOCUMENTATION_QUERY"
+INTENT_GENERAL       = "GENERAL_QUERY"
+INTENT_OOS           = "OUT_OF_SCOPE"
 
 
+# ------------------------------------------------------------
+# Documentation (RAG) identification
+# ------------------------------------------------------------
+DOC_PATTERNS = [
+    r"user flow",
+    r"admin flow",
+    r"system flow",
+    r"architecture",
+    r"documentation",
+    r"readrover",
+    r"how .* works",
+    r"reservation flow",
+    r"explain .* flow",
+]
+
+def is_doc_query(text: str) -> bool:
+    t = text.lower()
+    return any(re.search(p, t, flags=re.I) for p in DOC_PATTERNS)
+
+
+# ------------------------------------------------------------
+# Slot extraction helpers
+# ------------------------------------------------------------
+def extract_title(text: str) -> Optional[str]:
+    # "Quoted Title"
+    m = re.search(r'"([^"]+)"', text)
+    if m:
+        return m.group(1).strip()
+
+    # “copies of X”
+    m = re.search(r'copies of ([\w\s\.\'\-:,&]+)', text, flags=re.I)
+    if m:
+        return m.group(1).strip().rstrip(" ?.")
+
+    # “do you have X”
+    m = re.search(r'do you have ([\w\s\.\'\-:,&]+)', text, flags=re.I)
+    if m:
+        return m.group(1).strip().rstrip(" ?.")
+
+    # “is X available”
+    m = re.search(r'is ([\w\s\.\'\-:,&]+) available', text, flags=re.I)
+    if m:
+        return m.group(1).strip()
+
+    # Capitalized sequence fallback
+    caps = re.findall(r'\b([A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+)*)\b', text)
+    if caps:
+        return caps[-1].strip()
+
+    return None
+
+
+def extract_book_id(text: str) -> Optional[str]:
+    m = re.search(r'book\s*id\s*(\d+)', text, flags=re.I)
+    return m.group(1) if m else None
+
+
+def extract_reader_id(text: str) -> Optional[str]:
+    m = re.search(r'reader\s*id\s*(\d+)', text, flags=re.I)
+    return m.group(1) if m else None
+
+
+# ------------------------------------------------------------
+# LLM fallback classifier
+# ------------------------------------------------------------
+class IntentClassifier:
+    def __init__(self):
+        self.llm = AzureOpenAIClient()
+
+    def classify(self, text: str) -> str:
+        prompt = (
+            "Classify this user query into exactly ONE label:\n"
+            "BOOK_RECOMMENDATION, BOOK_AVAILABILITY, DUE_DATE, COPY_COUNT, GENERAL_QUERY.\n"
+            "Return ONLY the label."
+        )
+
+        messages = [
+            {"role": "system", "content": prompt},
+            {"role": "user", "content": text}
+        ]
+
+        try:
+            resp = self.llm.chat_completion(messages, temperature=0.0, max_tokens=10)
+            if resp.get("type") == "message":
+                label = resp.get("message", "").strip()
+            else:
+                label = ""
+        except Exception:
+            return INTENT_GENERAL
+
+        allowed = {
+            INTENT_RECOMMEND, INTENT_AVAILABILITY,
+            INTENT_DUE_DATE, INTENT_COPY_COUNT,
+            INTENT_GENERAL
+        }
+        return label if label in allowed else INTENT_GENERAL
+
+
+# ------------------------------------------------------------
+# MAIN ROUTER NODE
+# ------------------------------------------------------------
 class RouterNode(BaseNode):
-    def __init__(self, name: str = "router"):
+    def __init__(self, name="router"):
         super().__init__(name)
+        self.classifier = IntentClassifier()
 
-    # -------------------------------------------------------
-    # INTENT DETECTION
-    # -------------------------------------------------------
-    def _rule_intent(self, text: str) -> str:
-        t = text.lower().strip()
-
-        # Due date queries
-        if any(k in t for k in ["due date", "when is", "return date", "due on"]):
-            return INTENT_DUE_DATE
-
-        # Copies count queries
-        if any(k in t for k in ["how many copies", "copies of", "how many"]):
-            return INTENT_COPY_COUNT
-
-        # Availability check
-        if any(k in t for k in ["do you have", "is there", "available", "availability", "check if"]):
-            return INTENT_AVAILABILITY
-
-        # Recommendation queries
-        if any(k in t for k in ["recommend", "looking for", "books about", "suggest", "related to"]):
-            return INTENT_RECOMMEND
-
-        # Very short queries → treat as availability
-        if len(t.split()) <= 4 and re.search(r"[a-z0-9]", t):
-            return INTENT_AVAILABILITY
-
-        return INTENT_GENERAL
-
-    # -------------------------------------------------------
-    # SLOT EXTRACTION
-    # -------------------------------------------------------
-    def _extract_slots(self, text: str) -> Dict[str, Any]:
-        out: Dict[str, Any] = {}
-        t = text.lower()
-
-        # -------------------------
-        # 1. Title in quotes
-        # -------------------------
-        m = re.search(r'["“](.+?)["”]', text)
-        if m:
-            out["title"] = m.group(1).strip()
-            return out  # quotes take highest priority
-
-        # -------------------------
-        # 2. Known book/franchise keywords
-        # -------------------------
-        book_keywords = [
-            "harry potter", "harry poter", "harry porter",
-            "hogwarts", "philosopher's stone", "chamber of secrets",
-            "goblet of fire", "order of the phoenix",
-            "lord of the rings", "lotr", "hobbit",
-            "percy jackson", "twilight"
-        ]
-
-        for kw in book_keywords:
-            if kw in t:
-                out["title"] = kw.title()
-                break
-
-        # -------------------------
-        # 3. Author extraction
-        # -------------------------
-        m = re.search(r'\bby\s+([A-Z][a-zA-Z .-]{2,80})', text)
-        if m:
-            out["author"] = m.group(1).strip()
-
-        # -------------------------
-        # 4. Category extraction
-        # -------------------------
-        category_keywords = [
-            "fantasy", "fiction", "magic", "novel",
-            "adventure", "mystery", "science", "romance",
-            "thriller"
-        ]
-
-        for kw in category_keywords:
-            if kw in t:
-                out["category"] = kw
-                break
-
-        # -------------------------
-        # 5. Fallback: treat as description
-        # -------------------------
-        if not out:
-            out["description"] = text
-
-        return out
-
-    # -------------------------------------------------------
-    # MAIN PROCESS
-    # -------------------------------------------------------
     def process(self, state: ChatState) -> NodeOutput:
-        msg = state.user_message or ""
+        text = (state.user_message or "").strip()
+        t_low = text.lower()
 
-        intent = self._rule_intent(msg)
-        slots = self._extract_slots(msg)
+        log.info(f"[RouterNode] Processing: {text}")
 
-        log.info(f"[Router] intent={intent} slots={slots}")
+        # 1) ⛳ DOCUMENTATION / RAG
+        if is_doc_query(text):
+            return NodeOutput.parse_obj({
+                "detected_intent": INTENT_DOCUMENTATION,
+                "description": text,
+                "out_of_scope": False,
+            })
 
+        # 2) Extract slots
+        title = extract_title(text)
+        book_id = extract_book_id(text)
+        reader_id = extract_reader_id(text)
+
+        # 3) RULE-BASED intent (exact and reliable)
+        rule_intent = None
+        if any(k in t_low for k in ["copies of", "how many copies", "copy count"]):
+            rule_intent = INTENT_COPY_COUNT
+        elif any(k in t_low for k in ["due date", "return"]):
+            rule_intent = INTENT_DUE_DATE
+        elif any(k in t_low for k in ["available", "do you have"]):
+            rule_intent = INTENT_AVAILABILITY
+        elif any(k in t_low for k in ["recommend", "suggest"]):
+            rule_intent = INTENT_RECOMMEND
+
+        # 4) If rule didn’t detect → LLM fallback
+        final_intent = rule_intent or self.classifier.classify(text)
+
+        # 5) **UNIVERSAL OUT-OF-SCOPE CHECK**
+        is_oos = (
+            final_intent == INTENT_GENERAL
+            and title is None
+            and book_id is None
+            and reader_id is None
+            and not is_doc_query(text)
+        )
+
+        if is_oos:
+            return NodeOutput.parse_obj({
+                "detected_intent": INTENT_OOS,
+                "out_of_scope": True,
+            })
+
+        # 6) Valid library query
         return NodeOutput.parse_obj({
-            "detected_intent": intent,
-            **slots
+            "detected_intent": final_intent,
+            "title": title,
+            "book_id": book_id,
+            "reader_id": reader_id,
+            "description": None if title else text,
+            "out_of_scope": False,
         })

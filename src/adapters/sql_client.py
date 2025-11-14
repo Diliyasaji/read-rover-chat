@@ -1,35 +1,121 @@
-# src/adapters/sql_client.py
 import os
 import pyodbc
+import logging
 from dotenv import load_dotenv
-from typing import Dict, Any, List, Optional
-from core.logger import get_logger
+from typing import Optional, List, Dict, Any
 
 load_dotenv()
-log = get_logger(__name__)
+logger = logging.getLogger(__name__)
 
-DRIVER = "{ODBC Driver 17 for SQL Server}" 
+DRIVER = "{ODBC Driver 17 for SQL Server}"
 
-def get_connection():
-    server   = os.environ.get("SQL_SERVER", "").strip()
-    database = os.environ.get("SQL_DATABASE", "").strip()
-    uid      = os.environ.get("SQL_USERNAME", "").strip()
-    pwd      = os.environ.get("SQL_PASSWORD", "").strip()
 
-    print(">> pyodbc.drivers():", pyodbc.drivers())
-    print(">> Using DRIVER   :", DRIVER)
-    print(">> SERVER         :", server)
-    print(">> DATABASE       :", database)
-    print(">> UID            :", uid)
-
-    if not (server and database and uid and pwd):
-        raise RuntimeError("Missing one or more .env vars: SQL_SERVER, SQL_DATABASE, SQL_USERNAME, SQL_PASSWORD")
-
-    conn_str = (
+def _conn_str(server: str, database: str, user: str, pwd: str) -> str:
+    return (
         f"DRIVER={DRIVER};"
         f"SERVER=tcp:{server},1433;"
         f"DATABASE={database};"
-        f"UID={uid};PWD={pwd};"
+        f"UID={user};PWD={pwd};"
         "Encrypt=yes;TrustServerCertificate=no;Connection Timeout=30;"
     )
-    return pyodbc.connect(conn_str)
+
+
+class SQLClient:
+    """
+    Lightweight SQL client wrapper used by tools and nodes.
+    Requires env vars: SQL_SERVER, SQL_DATABASE, SQL_USERNAME, SQL_PASSWORD
+    """
+
+    def __init__(self):
+        self.server = os.getenv("SQL_SERVER")
+        self.db = os.getenv("SQL_DATABASE")
+        self.user = os.getenv("SQL_USERNAME")
+        self.pwd = os.getenv("SQL_PASSWORD")
+
+        if not all([self.server, self.db, self.user, self.pwd]):
+            raise RuntimeError("Missing SQL env vars")
+
+    def _connect(self):
+        return pyodbc.connect(_conn_str(self.server, self.db, self.user, self.pwd))
+
+    def _scalar(self, sql: str, params=()):
+        with self._connect() as conn:
+            cur = conn.cursor()
+            cur.execute(sql, params)
+            row = cur.fetchone()
+            return row[0] if row else None
+
+    def get_available_copies_by_title(self, title: str) -> int:
+        sql = """
+            SELECT COUNT(*)
+            FROM BookAvailability BA
+            JOIN Book B ON BA.BookId = B.Id
+            WHERE B.Title = ? AND BA.IsAvailable = 1 AND BA.IsDeleted = 0
+        """
+        try:
+            return int(self._scalar(sql, (title,)) or 0)
+        except Exception:
+            logger.exception("get_available_copies_by_title failed")
+            return 0
+
+    def get_total_copies_by_title(self, title: str) -> int:
+        sql = """
+            SELECT COUNT(*)
+            FROM BookAvailability BA
+            JOIN Book B ON BA.BookId = B.Id
+            WHERE B.Title = ? AND BA.IsDeleted = 0
+        """
+        try:
+            return int(self._scalar(sql, (title,)) or 0)
+        except Exception:
+            logger.exception("get_total_copies_by_title failed")
+            return 0
+
+    def get_due_date_for_reader_title(self, reader_id: str, title: str) -> Optional[Dict[str, Any]]:
+        try:
+            sql = """
+                SELECT LoanId, DueDate, BookId, ReaderId
+                FROM Loans
+                WHERE ReaderId = ? AND BookId IN (SELECT Id FROM Book WHERE Title = ?)
+                AND Returned = 0
+            """
+            with self._connect() as conn:
+                cur = conn.cursor()
+                cur.execute(sql, (reader_id, title))
+                rows = cur.fetchall()
+                return [dict(LoanId=r[0], DueDate=str(r[1]), BookId=r[2], ReaderId=r[3]) for r in rows]
+        except Exception:
+            logger.exception("get_due_date_for_reader_title not available or failed")
+            return None
+
+    def get_due_date_by_title(self, title: str) -> Optional[List[Dict[str, Any]]]:
+        try:
+            sql = """
+                SELECT LoanId, DueDate, BookId, ReaderId
+                FROM Loans
+                WHERE BookId IN (SELECT Id FROM Book WHERE Title = ?) AND Returned = 0
+            """
+            with self._connect() as conn:
+                cur = conn.cursor()
+                cur.execute(sql, (title,))
+                rows = cur.fetchall()
+                return [dict(LoanId=r[0], DueDate=str(r[1]), BookId=r[2], ReaderId=r[3]) for r in rows]
+        except Exception:
+            logger.exception("get_due_date_by_title not available or failed")
+            return None
+
+    def get_active_loans_for_reader(self, reader_id: str) -> Optional[List[Dict[str, Any]]]:
+        try:
+            sql = """
+                SELECT LoanId, DueDate, BookId
+                FROM Loans
+                WHERE ReaderId = ? AND Returned = 0
+            """
+            with self._connect() as conn:
+                cur = conn.cursor()
+                cur.execute(sql, (reader_id,))
+                rows = cur.fetchall()
+                return [dict(LoanId=r[0], DueDate=str(r[1]), BookId=r[2]) for r in rows]
+        except Exception:
+            logger.exception("get_active_loans_for_reader failed or not available")
+            return None

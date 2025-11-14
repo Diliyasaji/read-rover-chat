@@ -1,106 +1,91 @@
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
-from core.logger import get_logger
-from src.schemas.chat import ChatRequest, ChatResponse
-from src.rag.pipeline import graph, ask_stream
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, Request
 import json
-import asyncio
+from typing import Dict, Any
+from src.core.logger import get_logger
+from src.agents.engine import Engine, Edge
+from src.agents.state import ChatState
+from src.agents.nodes.router import RouterNode
+from src.agents.nodes.clarifier import ClarifierNode
+from src.agents.nodes.synthesizer import SynthesizerNode
+from src.adapters.azure_openai import AzureOpenAIClient
 
-from utils.helpers import generate_id
-
-logger = get_logger(__name__)
 router = APIRouter()
+log = get_logger(__name__)
 
+llm_client = AzureOpenAIClient()
 
-@router.post("/chat", response_model=ChatResponse)
-async def chat(request: ChatRequest):
-    """Chat endpoint that uses RAG to answer questions about books and library resources."""
-    request_id = generate_id()
-    logger.info(f"Processing chat request {request_id}: {request.query[:100]}...")
-    
+nodes = {
+    "router": RouterNode(),
+    "clarifier": ClarifierNode(),
+    "synthesizer": SynthesizerNode(llm_client),
+}
+
+graph = {
+    "router": [Edge("clarifier")],
+    "clarifier": [Edge("synthesizer")],
+}
+
+engine = Engine(nodes, graph, entry="router")
+
+@router.post("/chat")
+async def chat_endpoint(request: Request):
+    body = await request.json()
+    query = body.get("query")
+
+    if not query:
+        raise HTTPException(status_code=400, detail="Missing 'query' field.")
+
+    log.info(f"Query received: {query[:120]}")
+
+    state = ChatState(
+        user_message=query,
+        session_id=body.get("session_id"),
+        user_id=body.get("user_id"),
+        conversation_history=[],
+    )
+
     try:
-        # Validate request
-        if not request.query or not request.query.strip():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Query cannot be empty"
-            )
-        
-        # Process with RAG pipeline
-        result = graph.invoke({
-            "query": request.query.strip(),
-            "context": "",
-            "answer": ""
-        })
-        
-        logger.info(f"Successfully processed chat request {request_id}")
-        
-        return ChatResponse(
-            query=request.query,
-            answer=result["answer"],
-            context=result.get("context", ""),
-            sources=[]  # TODO: Extract sources from context
-        )
-        
-    except HTTPException:
-        raise
+        state = engine.run(state)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Chat processing failed: {str(e)}")
+        log.exception("Engine failed")
+        raise HTTPException(status_code=500, detail=f"Engine failed: {e}")
+
+    if not state.answer:
+        state.answer = "Sorry, I could not generate a response."
+
+    return {
+        "query": query,
+        "answer": state.answer,
+        "tool_results": state.tool_results,
+        "visited_nodes": state.visited_nodes,
+    }
+
 
 @router.websocket("/chat/ws")
-async def websocket_chat(websocket: WebSocket):
-    """WebSocket endpoint for real-time chat with RAG streaming."""
-    await websocket.accept()
-    
+async def chat_ws(ws: WebSocket):
+    await ws.accept()
+    log.info("WebSocket client connected")
+
     try:
         while True:
-            # Receive message from client
-            data = await websocket.receive_text()
-            message_data = json.loads(data)
-            
-            if "query" not in message_data:
-                await websocket.send_text(json.dumps({
-                    "type": "error",
-                    "message": "Missing 'query' field in message"
-                }))
-                continue
-            
-            query = message_data["query"]
-            print(f"📨 WebSocket query: {query}")
-            
-            # Send acknowledgment that we received the query
-            await websocket.send_text(json.dumps({
-                "type": "query_received",
-                "query": query
-            }))
-            
-            # Send streaming response
-            full_response = ""
-            try:
-                for chunk in ask_stream(query):
-                    full_response += chunk
-                    await websocket.send_text(json.dumps({
-                        "type": "chunk",
-                        "content": chunk,
-                        "full_response": full_response
-                    }))
-                    # Small delay to prevent overwhelming the client
-                    await asyncio.sleep(0.01)
-                
-                # Send completion message
-                await websocket.send_text(json.dumps({
-                    "type": "complete",
-                    "query": query
-                }))
-                print(f"✅ Completed response for: {query[:50]}{'...' if len(query) > 50 else ''}")
-                
-            except Exception as e:
-                await websocket.send_text(json.dumps({
-                    "type": "error",
-                    "message": f"Error processing query: {str(e)}"
-                }))
-                
+            msg = await ws.receive_text()
+            log.info(f"WS message: {msg}")
+
+            state = ChatState(
+                user_message=msg,
+                conversation_history=[],
+            )
+
+            state = engine.run(state)
+
+            await ws.send_json({
+                "answer": state.answer,
+                "tool_results": state.tool_results,
+                "visited_nodes": state.visited_nodes,
+            })
+
     except WebSocketDisconnect:
-        print("WebSocket client disconnected")
+        log.info("WebSocket disconnected")
     except Exception as e:
-        print(f"WebSocket error: {e}")
-        await websocket.close(code=1000)
+        log.exception("WS error")
+        await ws.send_json({"error": str(e)})
