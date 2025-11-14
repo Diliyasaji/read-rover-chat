@@ -41,7 +41,13 @@
         let messageCounter = 0;
 
         function connect() {
-            ws = new WebSocket('ws://localhost:8000/v1/chat/ws');
+            const wsUrl = 
+                window.location.hostname === 'localhost'
+                ? 'ws://localhost:8000/v1/chat/ws'
+                : `wss://${window.location.hostname}/v1/chat/ws`;
+            console.log(`Connecting to WebSocket at ${wsUrl}`);
+            
+            ws = new WebSocket(wsUrl);
             
             ws.onopen = function(event) {
                 updateStatus('Connected');
