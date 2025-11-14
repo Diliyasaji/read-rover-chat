@@ -97,5 +97,5 @@ stages:
             displayName: 'Start App Service'
             inputs:
               azureSubscription: '$(azureServiceConnection)'
-              appName: '$(appName)'
+              webAppName: '$(appName)'
               action: 'Start Azure App Service'
