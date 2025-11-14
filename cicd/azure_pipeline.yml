@@ -4,6 +4,8 @@ trigger:
       - dev
 
 variables:
+- group:
+   name: 'chromadb'
   pythonVersion: '3.11'
   artifactName: 'chatbot-drop'
   azureServiceConnection: 'readRoverChatBot'
