@@ -193,12 +193,11 @@ class SynthesizerNode:
                 state.answer = f"No data found for {tool_args}"
                 state.tool_results = tool_results
                 return state
-            
+
             messages.append({
                 "role": "assistant",
                 "content": json.dumps({"tool": tool_name, "result": out})
             })
-
 
             # Tell LLM to give final answer
             messages.append({
@@ -206,7 +205,7 @@ class SynthesizerNode:
                 "content": (
                     "Now produce final answer.\n"
                     "STRICT JSON ONLY:\n"
-                    '{\"action\": \"answer\", \"content\": \"<text>\", \"sources\": []}'
+                    '{"action": "answer", "content": "<text>", "sources": []}'
                 )
             })
 
@@ -224,11 +223,17 @@ class SynthesizerNode:
             except Exception:
                 state.answer = "Failed to produce final answer."
                 state.tool_results = tool_results
+
+                # Fallback: Generate answer from tool results
+                state.answer = self._fallback_answer(tool_results)
                 return state
 
             if final.get("type") != "message":
                 state.answer = "Invalid LLM follow-up."
                 state.tool_results = tool_results
+
+                # Fallback: Generate answer from tool results
+                state.answer = self._fallback_answer(tool_results)
                 return state
 
             raw = final.get("message", "")
@@ -237,6 +242,9 @@ class SynthesizerNode:
             except:
                 state.answer = raw
                 state.tool_results = tool_results
+
+                # Fallback: Generate answer from tool results
+                state.answer = self._fallback_answer(tool_results)
                 return state
 
             if js.get("action") == "answer":
@@ -251,6 +259,9 @@ class SynthesizerNode:
 
             state.answer = raw
             state.tool_results = tool_results
+
+            # Fallback: Generate answer from tool results
+            state.answer = self._fallback_answer(tool_results)
             return state
 
         # ----------------------------------------
@@ -258,4 +269,22 @@ class SynthesizerNode:
         # ----------------------------------------
         state.answer = "Tool loop limit reached."
         state.tool_results = tool_results
+
+        # Fallback: Generate answer from tool results
+        state.answer = self._fallback_answer(tool_results)
         return state
+
+    def _fallback_answer(self, tool_results: List[Dict[str, Any]]) -> str:
+        """Generate a fallback answer using tool results."""
+        if not tool_results:
+            return "No results available."
+
+        # Example: Summarize tool results
+        summaries = []
+        for result in tool_results:
+            for tool_name, output in result.items():
+                if "results" in output:
+                    for item in output["results"]:
+                        summaries.append(item.get("document", "Unknown result"))
+
+        return "\n".join(summaries)
