@@ -42,8 +42,8 @@
 
         function connect() {
             const wsUrl = 
-                window.location.hostname === 'localhost'
-                ? 'ws://localhost:8000/v1/chat/ws'
+                (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+                ? `ws://${window.location.hostname}:8000/v1/chat/ws`
                 : `wss://${window.location.hostname}/v1/chat/ws`;
             console.log(`Connecting to WebSocket at ${wsUrl}`);
             
@@ -67,32 +67,45 @@
                         addMessage('Assistant', data.content, 'assistant');
                         break;
                         
-                    case 'query_received':
-                        addMessage('System', `Processing: "${data.query}"`, 'system');
-                        currentResponse = '';
-                        // Create unique ID for this response
-                        messageCounter++;
-                        break;
-                        
-                    case 'chunk':
-                        const uniqueId = `response-${messageCounter}`;
-                        const existingMsg = document.getElementById(uniqueId);
-                        
-                        if (!existingMsg) {
-                            // First chunk - create a new assistant message
-                            addMessage('Assistant', data.full_response, 'assistant', uniqueId);
-                        } else {
-                            // Update the existing assistant message with the full response so far
-                            updateCurrentResponse(data.full_response, messageCounter);
+                    case 'message_received':
+                        if (data.role === 'user') {
+                            addMessage('System', `Processing: "${data.content}"`, 'system');
+                            currentResponse = '';
+                            // Create unique ID for this response
+                            messageCounter++;
                         }
-                        currentResponse = data.full_response;
                         break;
                         
-                    case 'complete':
-                        // Response is complete - show system message with session info
-                        const msgCount = data.message_count || 0;
-                        addMessage('System', `Response complete (${msgCount} messages in session)`, 'system');
-                        currentResponse = ''; // Reset for next query
+                    case 'message':
+                        if (data.role === 'assistant') {
+                            const uniqueId = `response-${messageCounter}`;
+                            const existingMsg = document.getElementById(uniqueId);
+                            
+                            if (data.streaming) {
+                                // Streaming chunk
+                                if (!existingMsg) {
+                                    // First chunk - create a new assistant message
+                                    addMessage('Assistant', data.content, 'assistant', uniqueId);
+                                } else {
+                                    // Update the existing assistant message with the full response so far
+                                    updateCurrentResponse(data.content, messageCounter);
+                                }
+                                currentResponse = data.content;
+                            } else if (data.complete) {
+                                // Final message - ensure it's displayed and show completion info
+                                if (!existingMsg) {
+                                    addMessage('Assistant', data.content, 'assistant', uniqueId);
+                                } else {
+                                    updateCurrentResponse(data.content, messageCounter);
+                                }
+                                
+                                // Show completion info
+                                if (data.metadata && data.metadata.message_count) {
+                                    addMessage('System', `Response complete (${data.metadata.message_count} messages in session)`, 'system');
+                                }
+                                currentResponse = ''; // Reset for next query
+                            }
+                        }
                         break;
                         
                     case 'error':
