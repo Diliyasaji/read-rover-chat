@@ -32,33 +32,32 @@ stages:
     - task: UsePythonVersion@0
       inputs:
         versionSpec: "$(pythonVersion)"
-      displayName: "Set Python Version"
+      displayName: "Set Python"
 
     - checkout: self
 
-    # Install dependencies INTO packaged_app/
     - script: |
+        set -e
         rm -rf packaged_app
         mkdir packaged_app
 
         python -m pip install --upgrade pip
 
-        # Vendor all site-packages into packaged_app
+        # Install all deps into packaged_app/
         python -m pip install -r requirements.txt -t packaged_app/
 
-        # Copy project files BUT exclude dev files
+        # Copy project files into packaged_app/ (but not artifacts/git/etc.)
         rsync -av \
           --exclude="packaged_app" \
           --exclude=".git" \
           --exclude=".azure-pipelines" \
-          --exclude="cicd" \
           --exclude="__pycache__" \
           --exclude="*.yml" \
           ./ packaged_app/
       displayName: "Vendor dependencies + copy project files"
 
     - task: ArchiveFiles@2
-      displayName: "Create Deployment ZIP"
+      displayName: "Create deployment ZIP"
       inputs:
         rootFolderOrFile: "packaged_app/"
         includeRootFolder: false
@@ -68,14 +67,13 @@ stages:
 
     - publish: "$(Build.ArtifactStagingDirectory)/$(artifactName).zip"
       artifact: "$(artifactName)"
-      displayName: "Publish Artifact"
-
+      displayName: "Publish ZIP Artifact"
 
 # ---------------------------------------------------------
 #  DEPLOY STAGE
 # ---------------------------------------------------------
 - stage: Deploy
-  displayName: "Deploy to Azure Web App"
+  displayName: "Deploy to Azure App Service"
   dependsOn: Build
 
   jobs:
@@ -88,29 +86,14 @@ stages:
       runOnce:
         deploy:
           steps:
-
           - download: current
             artifact: $(artifactName)
 
           - task: AzureWebApp@1
-            displayName: "Deploy ZIP to Web App"
+            displayName: "Deploy ZIP"
             inputs:
               azureSubscription: "$(azureServiceConnection)"
-              appName: "$(appName)"
               appType: "webAppLinux"
+              appName: "$(appName)"
               package: "$(Pipeline.Workspace)/$(artifactName)/$(artifactName).zip"
-              deploymentMethod: "auto"
-
-          # - task: AzureAppServiceSettings@1
-          #   displayName: "Apply Startup Command"
-          #   inputs:
-          #     azureSubscription: "$(azureServiceConnection)"
-          #     appName: "$(appName)"
-          #     appSettings: |
-          #       [
-          #         {
-          #           "name": "STARTUP_COMMAND",
-          #           "value": "python -m uvicorn main:app --host 0.0.0.0 --port 8000",
-          #           "slotSetting": false
-          #         }
-          #       ]
+              startUpCommand: "uvicorn main:app --host 0.0.0.0 --port 8000"
