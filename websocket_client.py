@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Simple WebSocket client for testing the ReadRover Chat Service
 """
@@ -15,7 +14,6 @@ async def chat_client():
             print("Type your questions (or 'quit' to exit):")
             
             while True:
-                # Get user input
                 query = input("\nYou: ").strip()
                 
                 if query.lower() in ['quit', 'exit', 'q']:
@@ -24,11 +22,9 @@ async def chat_client():
                 if not query:
                     continue
                 
-                # Send query to server
                 await websocket.send(json.dumps({"query": query}))
                 print("Assistant: ", end="", flush=True)
                 
-                # Receive streaming response
                 full_response = ""
                 async for message in websocket:
                     data = json.loads(message)
