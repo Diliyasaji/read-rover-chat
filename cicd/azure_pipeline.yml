@@ -18,11 +18,11 @@ variables:
 
 stages:
 
-# ---------------------------------------------------------
+# -------------------------------
 #  BUILD STAGE
-# ---------------------------------------------------------
+# -------------------------------
 - stage: Build
-  displayName: "Build and Package"
+  displayName: "Build & Package"
   jobs:
   - job: Build
     pool:
@@ -32,46 +32,45 @@ stages:
     - task: UsePythonVersion@0
       inputs:
         versionSpec: "$(pythonVersion)"
-      displayName: "Set Python"
 
     - checkout: self
 
     - script: |
         set -e
+        echo "🧹 Cleaning previous package"
         rm -rf packaged_app
         mkdir packaged_app
 
+        echo "⬆️ Installing deps"
         python -m pip install --upgrade pip
-
-        # Install all deps into packaged_app/
         python -m pip install -r requirements.txt -t packaged_app/
 
-        # Copy project files into packaged_app/ (but not artifacts/git/etc.)
-        rsync -av \
-          --exclude="packaged_app" \
-          --exclude=".git" \
-          --exclude=".azure-pipelines" \
-          --exclude="__pycache__" \
-          --exclude="*.yml" \
-          ./ packaged_app/
-      displayName: "Vendor dependencies + copy project files"
+        echo "📁 Copying application code"
+        cp -R src packaged_app/src
+        cp -R scripts packaged_app/scripts
+        cp -R tests packaged_app/tests || true
+        cp main.py packaged_app/
+        cp app.py packaged_app/
+        cp requirements.txt packaged_app/
+        cp README.md packaged_app/ || true
+
+      displayName: "Package application"
 
     - task: ArchiveFiles@2
       displayName: "Create deployment ZIP"
       inputs:
         rootFolderOrFile: "packaged_app/"
         includeRootFolder: false
-        archiveType: "zip"
+        archiveType: zip
         archiveFile: "$(Build.ArtifactStagingDirectory)/$(artifactName).zip"
         replaceExistingArchive: true
 
     - publish: "$(Build.ArtifactStagingDirectory)/$(artifactName).zip"
       artifact: "$(artifactName)"
-      displayName: "Publish ZIP Artifact"
 
-# ---------------------------------------------------------
+# -------------------------------
 #  DEPLOY STAGE
-# ---------------------------------------------------------
+# -------------------------------
 - stage: Deploy
   displayName: "Deploy to Azure App Service"
   dependsOn: Build
@@ -80,12 +79,13 @@ stages:
   - deployment: DeployWeb
     environment: "production"
     pool:
-      vmImage: "ubuntu-latest"
+      vmImage: ubuntu-latest
 
     strategy:
       runOnce:
         deploy:
           steps:
+
           - download: current
             artifact: $(artifactName)
 
@@ -96,4 +96,17 @@ stages:
               appType: "webAppLinux"
               appName: "$(appName)"
               package: "$(Pipeline.Workspace)/$(artifactName)/$(artifactName).zip"
-              startUpCommand: "uvicorn main:app --host 0.0.0.0 --port 8000"
+
+          - task: AzureAppServiceSettings@1
+            displayName: "Set startup command"
+            inputs:
+              azureSubscription: "$(azureServiceConnection)"
+              appName: "$(appName)"
+              appSettings: |
+                [
+                  {
+                    "name": "STARTUP_COMMAND",
+                    "value": "uvicorn main:app --host 0.0.0.0 --port 8000",
+                    "slotSetting": false
+                  }
+                ]
