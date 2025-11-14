@@ -18,14 +18,19 @@ async def get_health():
     # Check ChromaDB
     chroma_health = health_check()
     
-    # Check Azure OpenAI (basic connectivity)
+    # Check Azure OpenAI (basic connectivity and embedding dimensions)
     azure_status = {"status": "unknown"}
     try:
-        from src.adapters.azure_openai import get_azure_client
-        client = get_azure_client()
-        # Simple embedding test to verify connectivity
-        client.embed_texts(["health check"])
-        azure_status = {"status": "healthy"}
+        from src.adapters.azure_openai import embed_texts, _EMBED_MODEL, _initialize_client
+        # Initialize client to get model info
+        _initialize_client()
+        # Simple embedding test to verify connectivity and get dimensions
+        test_embedding = embed_texts(["health check"])
+        azure_status = {
+            "status": "healthy",
+            "embedding_model": _EMBED_MODEL,
+            "embedding_dimensions": len(test_embedding[0]) if test_embedding else 0
+        }
     except Exception as e:
         logger.warning(f"Azure OpenAI health check failed: {e}")
         azure_status = {"status": "unhealthy", "error": str(e)}

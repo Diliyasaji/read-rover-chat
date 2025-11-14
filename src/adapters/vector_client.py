@@ -18,28 +18,14 @@ def initialize_client():
     """Initialize Chroma client: Cloud → HTTP server → local persistent."""
     global _client, _mode
     
-    # Import chromadb here to delay the SQLite version check
-    try:
-        import chromadb
-        from chromadb import Settings
-    except RuntimeError as e:
-        if "sqlite3" in str(e).lower():
-            logger.warning(
-                f"SQLite version issue detected: {e}. "
-                "Attempting to use DuckDB backend instead..."
-            )
-            # Continue to try DuckDB fallback below
-        else:
-            raise
-
     cloud_api_key = os.getenv("CHROMA_API_KEY")
     cloud_tenant = os.getenv("CHROMA_TENANT")
     cloud_db = os.getenv("CHROMA_DATABASE") or os.getenv("CHROMA_DB")
-
     server_url = os.getenv("CHROMA_SERVER_URL")
-
-    try:
-        if cloud_api_key and cloud_db:
+    
+    # Try cloud first to avoid SQLite issues in Azure App Service
+    if cloud_api_key and cloud_db:
+        try:
             import chromadb
             from chromadb import Settings
             
@@ -58,8 +44,32 @@ def initialize_client():
             logger.info(
                 f"Using Chroma Cloud (tenant={cloud_tenant or 'default'}, db={cloud_db})"
             )
+            return _client
+        except Exception as e:
+            logger.error(f"Failed to connect to Chroma Cloud: {e}")
+            # Don't fall back to local if cloud credentials are provided
+            raise
+    
+    # Import chromadb here to delay the SQLite version check for non-cloud modes
+    try:
+        import chromadb
+        from chromadb import Settings
+    except RuntimeError as e:
+        if "sqlite3" in str(e).lower():
+            logger.error(
+                f"SQLite version issue detected: {e}. "
+                "Cloud mode is recommended for Azure App Service deployment."
+            )
+            raise RuntimeError(
+                "SQLite version incompatible with this environment. "
+                "Please configure CHROMA_API_KEY and CHROMA_DATABASE for cloud mode."
+            )
+        else:
+            raise
 
-        elif server_url:
+    # Handle server mode
+    try:
+        if server_url:
             import chromadb
             from chromadb import Settings
             from urllib.parse import urlparse
@@ -133,11 +143,31 @@ def health_check() -> dict:
     try:
         client = get_client()
         cols = client.list_collections()
+        
+        # Get collection information
+        collection_info = []
+        for col in cols:
+            try:
+                collection = client.get_collection(col.name)
+                count = collection.count()
+                collection_info.append({
+                    "name": col.name,
+                    "count": count,
+                    "metadata": collection.metadata
+                })
+            except Exception as col_e:
+                collection_info.append({
+                    "name": col.name,
+                    "count": "error",
+                    "error": str(col_e)
+                })
+        
         return {
             "status": "healthy",
             "mode": _mode,
             "persist_dir": PERSIST_DIR if _mode == "local" else None,
             "collections": [c.name for c in cols],
+            "collection_details": collection_info,
         }
     except Exception as e:
         return {
