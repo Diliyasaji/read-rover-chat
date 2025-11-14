@@ -101,16 +101,16 @@ stages:
               package: "$(Pipeline.Workspace)/$(artifactName)/$(artifactName).zip"
               deploymentMethod: "auto"
 
-          - task: AzureAppServiceSettings@1
-            displayName: "Apply Startup Command"
-            inputs:
-              azureSubscription: "$(azureServiceConnection)"
-              appName: "$(appName)"
-              appSettings: |
-                [
-                  {
-                    "name": "STARTUP_COMMAND",
-                    "value": "python -m uvicorn main:app --host 0.0.0.0 --port 8000",
-                    "slotSetting": false
-                  }
-                ]
+          # - task: AzureAppServiceSettings@1
+          #   displayName: "Apply Startup Command"
+          #   inputs:
+          #     azureSubscription: "$(azureServiceConnection)"
+          #     appName: "$(appName)"
+          #     appSettings: |
+          #       [
+          #         {
+          #           "name": "STARTUP_COMMAND",
+          #           "value": "python -m uvicorn main:app --host 0.0.0.0 --port 8000",
+          #           "slotSetting": false
+          #         }
+          #       ]
