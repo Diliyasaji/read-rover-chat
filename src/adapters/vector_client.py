@@ -2,8 +2,6 @@ import os
 import logging
 from typing import List, Dict, Any, Optional
 
-import chromadb
-from chromadb.config import Settings
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -11,14 +9,26 @@ logger = logging.getLogger(__name__)
 
 PERSIST_DIR = os.path.abspath(os.getenv("CHROMA_PERSIST_DIR", "./chroma"))
 
-_client = None
-_mode = "unknown"
+_client: Optional[object] = None
+_mode: str = "unknown"
 
 
 def _init_client():
     global _client, _mode
-    if _client is not None:
-        return _client
+    
+    # Import chromadb here to delay the SQLite version check
+    try:
+        import chromadb
+        from chromadb import Settings
+    except RuntimeError as e:
+        if "sqlite3" in str(e).lower():
+            logger.warning(
+                f"SQLite version issue detected: {e}. "
+                "Attempting to use DuckDB backend instead..."
+            )
+            # Continue to try DuckDB fallback below
+        else:
+            raise
 
     cloud_api_key = os.getenv("CHROMA_API_KEY")
     cloud_tenant = os.getenv("CHROMA_TENANT")
@@ -27,6 +37,16 @@ def _init_client():
 
     try:
         if cloud_api_key and cloud_db:
+            import chromadb
+            from chromadb import Settings
+            
+            kwargs = {
+                "api_key": cloud_api_key,
+                "database": cloud_db,
+            }
+            if cloud_tenant:
+                kwargs["tenant"] = cloud_tenant
+
             _client = chromadb.CloudClient(
                 api_key=cloud_api_key,
                 database=cloud_db,
@@ -36,6 +56,8 @@ def _init_client():
             _mode = "cloud"
             logger.info(f"Using Chroma Cloud (db={cloud_db})")
         elif server_url:
+            import chromadb
+            from chromadb import Settings
             from urllib.parse import urlparse
             parsed = urlparse(server_url)
             _client = chromadb.HttpClient(
@@ -53,7 +75,7 @@ def _init_client():
                 settings=Settings(anonymized_telemetry=False, allow_reset=True),
             )
             _mode = "local"
-            logger.info(f"Using local Chroma at {PERSIST_DIR}")
+            logger.info(f"Using local Chroma (PersistentClient) at {PERSIST_DIR}")
 
         return _client
     except Exception as e:

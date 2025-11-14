@@ -1,0 +1,88 @@
+trigger:
+  branches:
+    include:
+      - dev
+
+variables:
+  - group: chromadb
+  - name: pythonVersion
+    value: '3.11'
+  - name: artifactName
+    value: 'chatbot-drop'
+  - name: azureServiceConnection
+    value: 'readRoverChatBot'
+  - name: appName
+    value: 'app-readrover-chatbot'
+  - name: resourceGroup
+    value: 'BookReservationAi_rg'
+
+stages:
+- stage: Build
+  displayName: "Build and Package"
+  jobs:
+  - job: Build
+    pool:
+      vmImage: "ubuntu-latest"
+    steps:
+    - task: UsePythonVersion@0
+      inputs:
+        versionSpec: "$(pythonVersion)"
+      displayName: "Set Python"
+
+    - checkout: self
+
+    - script: |
+        python -m pip install --upgrade pip
+        python -m pip install -r requirements.txt -t packaged_app/
+        rsync -av --exclude="packaged_app" --exclude=".*" ./ packaged_app/
+      displayName: "Vendor dependencies into packaged_app/"
+
+    - task: ArchiveFiles@2
+      inputs:
+        rootFolderOrFile: "packaged_app/"
+        includeRootFolder: false
+        archiveType: "zip"
+        archiveFile: "$(Build.ArtifactStagingDirectory)/$(artifactName).zip"
+        replaceExistingArchive: true
+      displayName: "Create deployment ZIP"
+
+    - publish: "$(Build.ArtifactStagingDirectory)/$(artifactName).zip"
+      artifact: "$(artifactName)"
+      displayName: "Publish ZIP Artifact"
+
+- stage: Deploy
+  displayName: "Deploy to Azure App Service"
+  dependsOn: Build
+  jobs:
+  - deployment: DeployWeb
+    environment: "production"
+    pool:
+      vmImage: "ubuntu-latest"
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - download: current
+            artifact: $(artifactName)
+
+          - task: AzureWebApp@1
+            displayName: "Deploy ZIP"
+            inputs:
+              azureSubscription: "$(azureServiceConnection)"
+              appType: "webAppLinux"
+              appName: "$(appName)"
+              package: "$(Pipeline.Workspace)/$(artifactName)/$(artifactName).zip"
+
+          - task: AzureAppServiceSettings@1
+            displayName: "Configure startup"
+            inputs:
+              azureSubscription: "$(azureServiceConnection)"
+              appName: "$(appName)"
+              appSettings: |
+                [
+                  {
+                    "name": "STARTUP_COMMAND",
+                    "value": "python -m uvicorn main:app --host 0.0.0.0 --port 8000",
+                    "slotSetting": false
+                  }
+                ]
