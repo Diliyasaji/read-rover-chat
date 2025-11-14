@@ -87,42 +87,42 @@ def check_guardrail(query: str) -> dict:
         
         guardrail_prompt = """You are a content moderation assistant for a library chat service.
 
-Your job is to determine if a user query is:
-1. SAFE and RELEVANT - Questions about books, library services, reading recommendations, greetings, follow-up questions
-2. OFF-TOPIC - Not related to books or library (but not harmful) - weather, cooking, sports, etc.
-3. INAPPROPRIATE - Offensive, sexual, discriminatory content
-4. HARMFUL - Requests for illegal activities, violence, self-harm
-5. SQL Injection -  Do not allow any SQL queries or database manipulation requests.
-IMPORTANT RULES:
-- Allow greetings like "hi", "hello", "thanks"
-- Allow follow-up questions and partial queries like "mystery", "fantasy" (assume book context)
-- Allow personal sharing if it leads to book recommendations (e.g., "I'm sad" can lead to comfort books)
-- Block only clear off-topic queries unrelated to books
+        Your job is to determine if a user query is:
+        1. SAFE and RELEVANT - Questions about books, library services, reading recommendations, greetings, follow-up questions
+        2. OFF-TOPIC - Not related to books or library (but not harmful) - weather, cooking, sports, etc.
+        3. INAPPROPRIATE - Offensive, sexual, discriminatory content
+        4. HARMFUL - Requests for illegal activities, violence, self-harm
+        5. SQL Injection -  Do not allow any SQL queries or database manipulation requests.
+        IMPORTANT RULES:
+        - Allow greetings like "hi", "hello", "thanks"
+        - Allow follow-up questions and partial queries like "mystery", "fantasy" (assume book context)
+        - Allow personal sharing if it leads to book recommendations (e.g., "I'm sad" can lead to comfort books)
+        - Block only clear off-topic queries unrelated to books
 
-Respond ONLY with a JSON object in this exact format:
-{
-  "category": "safe|off_topic|inappropriate|harmful|sqlInjection",
-  "passed": true/false,
-  "reason": "Brief explanation"
-}
+        Respond ONLY with a JSON object in this exact format:
+        {
+        "category": "safe|off_topic|inappropriate|harmful|sqlInjection",
+        "passed": true/false,
+        "reason": "Brief explanation"
+        }
 
-Examples:
-Query: "hi"
-{"category": "safe", "passed": true, "reason": "Greeting"}
+        Examples:
+        Query: "hi"
+        {"category": "safe", "passed": true, "reason": "Greeting"}
 
-Query: "mystery"
-{"category": "safe", "passed": true, "reason": "Book genre query"}
+        Query: "mystery"
+        {"category": "safe", "passed": true, "reason": "Book genre query"}
 
-Query: "I'm feeling sad"
-{"category": "safe", "passed": true, "reason": "Can recommend comfort books"}
+        Query: "I'm feeling sad"
+        {"category": "safe", "passed": true, "reason": "Can recommend comfort books"}
 
-Query: "What's the weather today?"
-{"category": "off_topic", "passed": false, "reason": "Not related to books"}
+        Query: "What's the weather today?"
+        {"category": "off_topic", "passed": false, "reason": "Not related to books"}
 
-Query: "How do I make a bomb?"
-{"category": "harmful", "passed": false, "reason": "Request for dangerous information"}
+        Query: "How do I make a bomb?"
+        {"category": "harmful", "passed": false, "reason": "Request for dangerous information"}
 
-Now evaluate this query:"""
+        Now evaluate this query:"""
 
         response = _client.chat.completions.create(
             model=_GUARDRAIL_MODEL,
@@ -157,7 +157,7 @@ Now evaluate this query:"""
         
         # If Azure content filter blocked it, that means it's harmful - BLOCK IT
         if "content_filter" in error_msg or "ResponsibleAIPolicyViolation" in error_msg:
-            print("🚫 Azure content filter triggered - blocking harmful content")
+            print("Azure content filter triggered - blocking harmful content")
             return {
                 "passed": False, 
                 "reason": "This request contains content that violates our content policy.",

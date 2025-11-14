@@ -5,7 +5,8 @@ from adapters.vector_client import get_collection
 from adapters.azure_openai import embed_texts
 from utils.chunker import split_words
 
-def read_txt(p):  return open(p,"r",encoding="utf-8").read()
+def read_txt(p):  
+    return open(p,"r",encoding="utf-8").read()
 def read_docx(p):
     from docx import Document
     return "\n".join([x.text for x in Document(p).paragraphs if x.text])
