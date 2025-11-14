@@ -4,12 +4,17 @@ trigger:
       - dev
 
 variables:
-- group: chromadb
-  pythonVersion: '3.11'
-  artifactName: 'chatbot-drop'
-  azureServiceConnection: 'readRoverChatBot'
-  appName: 'app-readrover-chatbot'
-  resourceGroup: 'BookReservationAi_rg'
+  - group: chromadb
+  - name: pythonVersion
+    value: '3.11'
+  - name: artifactName
+    value: 'chatbot-drop'
+  - name: azureServiceConnection
+    value: 'readRoverChatBot'
+  - name: appName
+    value: 'app-readrover-chatbot'
+  - name: resourceGroup
+    value: 'BookReservationAi_rg'
 
 stages:
 - stage: Build
@@ -26,14 +31,12 @@ stages:
 
     - checkout: self
 
-    # INSTALL dependencies into a folder INCLUDED IN ZIP
     - script: |
         python -m pip install --upgrade pip
         python -m pip install -r requirements.txt -t packaged_app/
         cp -R * packaged_app/
       displayName: "Vendor dependencies into packaged_app/"
 
-    # Create deployment ZIP
     - task: ArchiveFiles@2
       inputs:
         rootFolderOrFile: "packaged_app/"
