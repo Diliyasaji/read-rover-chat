@@ -40,20 +40,20 @@ def node_guardrail(state: ChatState):
         
         if not result["passed"]:
             # Query blocked by guardrail
-            print(f"🚫 Query blocked: {result['reason']}")
+            print(f" Query blocked: {result['reason']}")
             return {
                 "guardrail_passed": False,
                 "guardrail_reason": result["reason"],
                 "answer": f"I apologize, but I cannot process this request. Reason: {result['reason']}"
             }
         
-        print(f"✅ Query passed guardrail: {result['category']}")
+        print(f" Query passed guardrail: {result['category']}")
         return {
             "guardrail_passed": True,
             "guardrail_reason": result["reason"]
         }
     except Exception as e:
-        print(f"⚠️ Guardrail check failed: {e}")
+        print(f"Guardrail check failed: {e}")
         return {
             "guardrail_passed": True,
             "guardrail_reason": f"Guardrail error: {str(e)}"
@@ -230,7 +230,7 @@ def ask(query: str) -> str:
 def ask_stream(query: str, session_id: str = None):
     """Stream-enabled version with guardrail check first"""
     try:
-        debug_print(f"🚀 Starting ask_stream for query: {query}")
+        debug_print(f" Starting ask_stream for query: {query}")
         
         # Get or create session
         session = session_manager.get_or_create_session(session_id) if session_id else None
@@ -242,11 +242,11 @@ def ask_stream(query: str, session_id: str = None):
         
         if not guardrail_result["passed"]:
             # Query blocked - yield rejection message
-            print(f"🚫 Blocked: {guardrail_result['reason']}")
+            print(f" Blocked: {guardrail_result['reason']}")
             yield f"I apologize, but I cannot process this request. Reason: {guardrail_result['reason']}"
             return
         
-        print(f"✅ Guardrail passed: {guardrail_result['category']}")
+        print(f"Guardrail passed: {guardrail_result['category']}")
         
         # Step 2: Retrieve context from both collections
         print("Step 2: Retrieving context from vector DB")
@@ -301,7 +301,7 @@ def ask_stream(query: str, session_id: str = None):
             if not context:
                 context = "No relevant documents found in the knowledge base."
             
-            print(f"📚 Retrieved context: {len(context)} chars")
+            print(f" Retrieved context: {len(context)} chars")
         except Exception as e:
             debug_print(f"Error retrieving context: {e}")
             context = "Error retrieving context from database."
