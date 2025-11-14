@@ -53,7 +53,6 @@
                 
                 switch(data.type) {
                     case 'session_started':
-                        addMessage('System', `🧠 ${data.message}`, 'system');
                         updateStatus(`Connected (Session: ${data.session_id.substring(0,8)}...)`);
                         break;
                         
