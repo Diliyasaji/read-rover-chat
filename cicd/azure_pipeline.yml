@@ -2,13 +2,14 @@ trigger:
   branches:
     include:
       - dev
+
 variables:
   pythonVersion: '3.11'
   artifactName: 'chatbot-drop'
-  azureServiceConnection: 'readRoverChatBot'   # change this
-  appName: 'app-readrover-chatbot'                               # change this
-  resourceGroup: 'BookReservationAi_rg'                           # optional
- 
+  azureServiceConnection: 'readRoverChatBot'
+  appName: 'app-readrover-chatbot'
+  resourceGroup: 'BookReservationAi_rg'
+
 stages:
 - stage: Build
   displayName: 'Build (Install dependencies and package)'
@@ -21,14 +22,14 @@ stages:
       inputs:
         versionSpec: '$(pythonVersion)'
       displayName: 'Set up Python $(pythonVersion)'
- 
+
     - checkout: self
- 
+
     - script: |
         python -m pip install --upgrade pip
         pip install -r requirements.txt
       displayName: 'Install dependencies'
- 
+
     - task: ArchiveFiles@2
       displayName: 'Create deployment zip'
       inputs:
@@ -37,14 +38,14 @@ stages:
         archiveType: 'zip'
         archiveFile: '$(Build.ArtifactStagingDirectory)/$(artifactName).zip'
         replaceExistingArchive: true
-      - script: |
-          pip list
-        displayName: 'List installed packages'
- 
+
+    - script: pip list
+      displayName: 'List installed packages'
+
     - publish: $(Build.ArtifactStagingDirectory)/$(artifactName).zip
       artifact: $(artifactName)
       displayName: 'Publish artifact'
- 
+
 - stage: Deploy
   displayName: 'Deploy to Azure App Service'
   dependsOn: Build
@@ -59,7 +60,7 @@ stages:
           steps:
           - download: current
             artifact: $(artifactName)
- 
+
           - task: AzureWebApp@1
             displayName: 'Deploy to Azure Web App'
             inputs:
@@ -67,6 +68,7 @@ stages:
               appType: 'webAppLinux'
               appName: '$(appName)'
               package: '$(Pipeline.Workspace)/$(artifactName)/$(artifactName).zip'
+
           - task: AzureAppServiceSettings@1
             displayName: 'Configure startup command'
             inputs:
@@ -83,16 +85,17 @@ stages:
                     "name": "STARTUP_COMMAND",
                     "value": "python -m uvicorn main:app --host 0.0.0.0 --port 8000",
                     "slotSetting": false
+                  },
+                  {
+                    "name": "PYTHONPATH",
+                    "value": ".",
+                    "slotSetting": false
                   }
-                    {
-                      "name": "PYTHONPATH",
-                      "value": ".",
-                      "slotSetting": false
-                    }
                 ]
-            - task: AzureAppServiceManage@0
-              displayName: 'Start App Service'
-              inputs:
-                azureSubscription: '$(azureServiceConnection)'
-                appName: '$(appName)'
-                action: 'Start Azure App Service'
+
+          - task: AzureAppServiceManage@0
+            displayName: 'Start App Service'
+            inputs:
+              azureSubscription: '$(azureServiceConnection)'
+              appName: '$(appName)'
+              action: 'Start Azure App Service'
