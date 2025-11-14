@@ -7,14 +7,32 @@ from src.core.logger import get_logger
 
 logger = get_logger(__name__)
 
-_client = AzureOpenAI(
-    api_key=os.environ["AZURE_OPENAI_API_KEY"],
-    azure_endpoint=os.environ["AZURE_OPENAI_ENDPOINT"],
-    api_version=os.environ.get("AZURE_OPENAI_API_VERSION","2024-05-01-preview"),
-)
-_EMBED_MODEL = os.environ["AZURE_OPENAI_EMBED_DEPLOYMENT"]
-_GUARDRAIL_MODEL = os.environ.get("AZURE_OPENAI_GUARDRAIL_DEPLOYMENT", "gpt-4o-mini")
-_MAIN_MODEL = os.environ.get("AZURE_OPENAI_CHAT_DEPLOYMENT", "gpt-4o")
+# Lazy initialization - don't create client at import time
+_client = None
+_EMBED_MODEL = None
+_GUARDRAIL_MODEL = None
+_MAIN_MODEL = None
+
+def _initialize_client():
+    """Initialize Azure OpenAI client and models."""
+    global _client, _EMBED_MODEL, _GUARDRAIL_MODEL, _MAIN_MODEL
+    
+    if _client is not None:
+        return  # Already initialized
+    
+    try:
+        _client = AzureOpenAI(
+            api_key=os.environ.get("AZURE_OPENAI_API_KEY") or settings.azure_openai_api_key,
+            azure_endpoint=os.environ.get("AZURE_OPENAI_ENDPOINT") or settings.azure_openai_endpoint,
+            api_version=os.environ.get("AZURE_OPENAI_API_VERSION", "2024-05-01-preview"),
+        )
+        _EMBED_MODEL = os.environ.get("AZURE_OPENAI_EMBED_DEPLOYMENT") or settings.azure_openai_embed_deployment
+        _GUARDRAIL_MODEL = os.environ.get("AZURE_OPENAI_GUARDRAIL_DEPLOYMENT", "gpt-4o-mini")
+        _MAIN_MODEL = os.environ.get("AZURE_OPENAI_CHAT_DEPLOYMENT", "gpt-4o")
+        logger.info("Azure OpenAI client initialized")
+    except Exception as e:
+        logger.error(f"Failed to initialize Azure OpenAI client: {e}")
+        raise
 
 class GuardrailException(Exception):
     """Raised when guardrail blocks a query"""
@@ -60,6 +78,7 @@ class AzureOpenAIClient:
             raise
 
 def embed_texts(texts: list[str]) -> list[list[float]]:
+    _initialize_client()
     try:
         print(f"Embedding texts: {texts}")
         resp = _client.embeddings.create(model=_EMBED_MODEL, input=texts)
@@ -82,6 +101,7 @@ def check_guardrail(query: str) -> dict:
         "category": str  # "safe", "inappropriate", "off_topic", "harmful"
     }
     """
+    _initialize_client()
     try:
         print(f"Guardrail check for: {query[:50]}...")
         
@@ -169,12 +189,15 @@ Now evaluate this query:"""
 
 def get_client():
     """Get the Azure OpenAI client instance"""
+    _initialize_client()
     return _client
 
 def get_guardrail_model():
     """Get the guardrail model name"""
+    _initialize_client()
     return _GUARDRAIL_MODEL
 
 def get_main_model():
     """Get the main model name"""
+    _initialize_client()
     return _MAIN_MODEL

@@ -28,11 +28,11 @@ class Settings(BaseSettings):
     debug: bool = Field(default=False, env="DEBUG")
     
     # Azure OpenAI
-    azure_openai_api_key: str = Field(..., env="AZURE_OPENAI_API_KEY")
-    azure_openai_endpoint: str = Field(..., env="AZURE_OPENAI_ENDPOINT")
+    azure_openai_api_key: Optional[str] = Field(default=None, env="AZURE_OPENAI_API_KEY")
+    azure_openai_endpoint: Optional[str] = Field(default=None, env="AZURE_OPENAI_ENDPOINT")
     azure_openai_api_version: str = Field(default="2024-05-01-preview", env="AZURE_OPENAI_API_VERSION")
     azure_openai_chat_deployment: str = Field(default="gpt-4o", env="AZURE_OPENAI_CHAT_DEPLOYMENT")
-    azure_openai_embed_deployment: str = Field(..., env="AZURE_OPENAI_EMBED_DEPLOYMENT")
+    azure_openai_embed_deployment: Optional[str] = Field(default=None, env="AZURE_OPENAI_EMBED_DEPLOYMENT")
     azure_openai_guardrail_deployment: str = Field(default="gpt-4o-mini", env="AZURE_OPENAI_GUARDRAIL_DEPLOYMENT")
     
     # ChromaDB
@@ -60,7 +60,37 @@ class Settings(BaseSettings):
         "env_file": ".env",
         "case_sensitive": False,
     }
+    
+    def validate_azure_credentials(self) -> bool:
+        """Validate that required Azure OpenAI credentials are set."""
+        missing = []
+        if not self.azure_openai_api_key:
+            missing.append("AZURE_OPENAI_API_KEY")
+        if not self.azure_openai_endpoint:
+            missing.append("AZURE_OPENAI_ENDPOINT")
+        if not self.azure_openai_embed_deployment:
+            missing.append("AZURE_OPENAI_EMBED_DEPLOYMENT")
+        
+        if missing:
+            raise ValueError(
+                f"Missing required Azure OpenAI environment variables: {', '.join(missing)}. "
+                "Please set these in your environment or .env file."
+            )
+        return True
 
 
-# Global settings instance
+
+
+# Global settings instance - lazy validation
 settings = Settings()
+
+# Validate credentials only when first accessed (not at import time)
+_validated = False
+
+def get_settings() -> Settings:
+    """Get settings with validation."""
+    global _validated
+    if not _validated:
+        settings.validate_azure_credentials()
+        _validated = True
+    return settings
