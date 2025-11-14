@@ -79,7 +79,7 @@ async def websocket_chat(websocket: WebSocket):
     print(f"💬 New WebSocket session: {session_id}")
     
     # Send welcome message from the chatbot
-    welcome_message = "👋 Hello! I'm ReadRover, your library assistant. How can i help you today?"
+    welcome_message = "👋 Hello! I'm Lexi, your library assistant. How can i help you today?"
     await websocket.send_text(json.dumps({
         "type": "welcome",
         "content": welcome_message,
