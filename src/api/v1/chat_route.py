@@ -81,13 +81,21 @@ async def websocket_chat(websocket: WebSocket):
     # Generate unique thread ID for this WebSocket connection
     import uuid
     thread_id = str(uuid.uuid4())
-    print(f"💬 New WebSocket session: {thread_id}")
+    print(f" New WebSocket session: {thread_id}")
     
     # Send session info to client
     await websocket.send_text(json.dumps({
         "type": "session_started",
         "session_id": thread_id,
         "message": f"Chat session started with LangGraph memory!"
+    }))
+    
+    # Send welcome message from the chatbot
+    welcome_message = "👋 Hello! I'm ReadRover, your library assistant. How can i help you today?"
+    await websocket.send_text(json.dumps({
+        "type": "welcome",
+        "content": welcome_message,
+        "role": "assistant"
     }))
     
     try:
@@ -137,7 +145,7 @@ async def websocket_chat(websocket: WebSocket):
                     "session_id": thread_id,
                     "message_count": message_count
                 }))
-                print(f"✅ Completed response for: {query[:50]}{'...' if len(query) > 50 else ''} [Messages: {message_count}]")
+                print(f" Completed response for: {query[:50]}{'...' if len(query) > 50 else ''} [Messages: {message_count}]")
                 
             except Exception as e:
                 await websocket.send_text(json.dumps({

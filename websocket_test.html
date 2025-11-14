@@ -55,6 +55,11 @@
                     case 'session_started':
                         updateStatus(`Connected (Session: ${data.session_id.substring(0,8)}...)`);
                         break;
+                    
+                    case 'welcome':
+                        // Display the chatbot's welcome message
+                        addMessage('Assistant', data.content, 'assistant');
+                        break;
                         
                     case 'query_received':
                         addMessage('System', `Processing: "${data.query}"`, 'system');
