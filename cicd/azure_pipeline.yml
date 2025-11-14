@@ -12,48 +12,48 @@ variables:
 
 stages:
 - stage: Build
-  displayName: 'Build (Install dependencies and package)'
+  displayName: "Build and Package"
   jobs:
   - job: Build
     pool:
-      vmImage: 'ubuntu-latest'
+      vmImage: "ubuntu-latest"
     steps:
     - task: UsePythonVersion@0
       inputs:
-        versionSpec: '$(pythonVersion)'
-      displayName: 'Set up Python $(pythonVersion)'
+        versionSpec: "$(pythonVersion)"
+      displayName: "Set Python"
 
     - checkout: self
 
+    # INSTALL dependencies into a folder INCLUDED IN ZIP
     - script: |
         python -m pip install --upgrade pip
-        pip install -r requirements.txt
-      displayName: 'Install dependencies'
+        python -m pip install -r requirements.txt -t packaged_app/
+        cp -R * packaged_app/
+      displayName: "Vendor dependencies into packaged_app/"
 
+    # Create deployment ZIP
     - task: ArchiveFiles@2
-      displayName: 'Create deployment zip'
       inputs:
-        rootFolderOrFile: '$(System.DefaultWorkingDirectory)'
+        rootFolderOrFile: "packaged_app/"
         includeRootFolder: false
-        archiveType: 'zip'
-        archiveFile: '$(Build.ArtifactStagingDirectory)/$(artifactName).zip'
+        archiveType: "zip"
+        archiveFile: "$(Build.ArtifactStagingDirectory)/$(artifactName).zip"
         replaceExistingArchive: true
+      displayName: "Create deployment ZIP"
 
-    - script: pip list
-      displayName: 'List installed packages'
-
-    - publish: $(Build.ArtifactStagingDirectory)/$(artifactName).zip
-      artifact: $(artifactName)
-      displayName: 'Publish artifact'
+    - publish: "$(Build.ArtifactStagingDirectory)/$(artifactName).zip"
+      artifact: "$(artifactName)"
+      displayName: "Publish ZIP Artifact"
 
 - stage: Deploy
-  displayName: 'Deploy to Azure App Service'
+  displayName: "Deploy to Azure App Service"
   dependsOn: Build
   jobs:
   - deployment: DeployWeb
-    environment: 'production'
+    environment: "production"
     pool:
-      vmImage: 'ubuntu-latest'
+      vmImage: "ubuntu-latest"
     strategy:
       runOnce:
         deploy:
@@ -62,40 +62,23 @@ stages:
             artifact: $(artifactName)
 
           - task: AzureWebApp@1
-            displayName: 'Deploy to Azure Web App'
+            displayName: "Deploy ZIP"
             inputs:
-              azureSubscription: '$(azureServiceConnection)'
-              appType: 'webAppLinux'
-              appName: '$(appName)'
-              package: '$(Pipeline.Workspace)/$(artifactName)/$(artifactName).zip'
+              azureSubscription: "$(azureServiceConnection)"
+              appType: "webAppLinux"
+              appName: "$(appName)"
+              package: "$(Pipeline.Workspace)/$(artifactName)/$(artifactName).zip"
 
           - task: AzureAppServiceSettings@1
-            displayName: 'Configure startup command'
+            displayName: "Configure startup"
             inputs:
-              azureSubscription: '$(azureServiceConnection)'
-              appName: '$(appName)'
+              azureSubscription: "$(azureServiceConnection)"
+              appName: "$(appName)"
               appSettings: |
                 [
-                  {
-                    "name": "SCM_DO_BUILD_DURING_DEPLOYMENT",
-                    "value": "true",
-                    "slotSetting": false
-                  },
                   {
                     "name": "STARTUP_COMMAND",
                     "value": "python -m uvicorn main:app --host 0.0.0.0 --port 8000",
                     "slotSetting": false
-                  },
-                  {
-                    "name": "PYTHONPATH",
-                    "value": ".",
-                    "slotSetting": false
                   }
                 ]
-
-          - task: AzureAppServiceManage@0
-            displayName: 'Start App Service'
-            inputs:
-              azureSubscription: '$(azureServiceConnection)'
-              webAppName: '$(appName)'
-              action: 'Start Azure App Service'

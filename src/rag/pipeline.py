@@ -22,8 +22,8 @@ from src.core.chat_session import session_manager
 
 logger = get_logger(__name__)
 
-client = get_client()
-CHAT_MODEL = get_main_model()
+# Do NOT initialize Azure/OpenAI client at import time — fetch lazily inside functions
+
 
 class ChatState(TypedDict):
     query: str
@@ -132,8 +132,11 @@ Be friendly, concise, and helpful."""
     
     user_prompt = f"Question: {state['query']}\n\nContext:\n{state['context']}"
     
+    client = get_client()
+    model = get_main_model()
+
     resp = client.chat.completions.create(
-        model=CHAT_MODEL,
+        model=model,
         messages=[{"role": "system", "content": system_prompt},
                   {"role": "user", "content": user_prompt}],
         temperature=0.4,
@@ -169,8 +172,11 @@ Be friendly, concise, and helpful."""
         # Add current context and query
         messages.append({"role": "user", "content": user_prompt})
         
+        client = get_client()
+        model = get_main_model()
+
         stream = client.chat.completions.create(
-            model=CHAT_MODEL,
+            model=model,
             messages=messages,
             temperature=0.4,
             stream=True
