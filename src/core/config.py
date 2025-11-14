@@ -7,7 +7,14 @@ from dotenv import load_dotenv
 try:
     from pydantic_settings import BaseSettings
 except ImportError:
-    from pydantic import BaseSettings
+    # Fallback for pydantic < 2.0
+    try:
+        from pydantic import BaseSettings
+    except ImportError:
+        raise ImportError(
+            "BaseSettings not found. Please install pydantic-settings: "
+            "pip install pydantic-settings>=2.0"
+        )
 
 load_dotenv()
 
@@ -49,9 +56,10 @@ class Settings(BaseSettings):
     chunk_overlap: int = Field(default=30, env="CHUNK_OVERLAP")
     temperature: float = Field(default=0.4, env="CHAT_TEMPERATURE")
     
-    class Config:
-        env_file = ".env"
-        case_sensitive = False
+    model_config = {
+        "env_file": ".env",
+        "case_sensitive": False,
+    }
 
 
 # Global settings instance
