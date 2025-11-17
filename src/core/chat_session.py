@@ -1,4 +1,3 @@
-# src/core/chat_session.py
 from typing import Dict, List
 from dataclasses import dataclass, field
 import uuid

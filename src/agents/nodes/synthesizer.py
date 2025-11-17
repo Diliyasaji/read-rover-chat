@@ -1,5 +1,3 @@
-# src/agents/nodes/synthesizer.py
-
 import json
 from typing import List, Dict, Any, Set, Optional
 
@@ -36,7 +34,6 @@ class SynthesizerNode:
         self.llm = llm or AzureOpenAIClient()
         self.max_tool_calls = 3
 
-    # ------------------------------------------------------------------
     def _build_initial_messages(self, state: ChatState) -> List[Dict[str, Any]]:
         ctx = []
         if state.detected_intent:
@@ -58,7 +55,6 @@ class SynthesizerNode:
             {"role": "user", "content": state.user_message},
         ]
 
-    # ------------------------------------------------------------------
     def _parse_json(self, text: str) -> Dict[str, Any]:
         text = text.strip()
 
@@ -71,7 +67,6 @@ class SynthesizerNode:
 
         return json.loads(text)
 
-    # ------------------------------------------------------------------
     def _execute_tool(self, tool_name: str, args: Dict[str, Any]):
         tool = TOOLS.get(tool_name)
         if not tool:
@@ -83,7 +78,6 @@ class SynthesizerNode:
             log.exception("Tool execution failed")
             return {"error": str(e)}
 
-    # ------------------------------------------------------------------
     def _is_empty(self, tool_name: str, out: Dict[str, Any]) -> bool:
         if not out:
             return True
@@ -91,7 +85,6 @@ class SynthesizerNode:
         if out.get("error"):
             return True
 
-        # SQL outputs
         if tool_name.startswith("sql"):
             if out.get("total_count") == 0:
                 return True
@@ -100,17 +93,14 @@ class SynthesizerNode:
             if out.get("due_date_rows") == []:
                 return True
 
-        # Vector search
         if tool_name == "vector_search":
             return len(out.get("results", [])) == 0
 
         return False
 
-    # ------------------------------------------------------------------
     def process(self, state: ChatState) -> ChatState:
         log.info("[Synthesizer] Starting")
 
-        # OUT-OF-SCOPE SHORT CIRCUIT
         if state.out_of_scope:
             state.answer = (
                 "Sorry — that question is outside the library system scope. "
@@ -124,9 +114,6 @@ class SynthesizerNode:
         tool_results = []
         called = set()
 
-        # ------------------------------------------------------------------
-        # FIRST LLM CALL
-        # ------------------------------------------------------------------
         try:
             resp = self.llm.chat_completion(
                 messages,
@@ -139,9 +126,6 @@ class SynthesizerNode:
             state.answer = "Internal LLM error."
             return state
 
-        # -----------------------------
-        # CASE: normal LLM message
-        # -----------------------------
         if resp.get("type") == "message":
             raw = resp.get("message", "")
             try:
@@ -161,9 +145,6 @@ class SynthesizerNode:
             tool_name = js.get("tool")
             tool_args = js.get("args", {})
 
-        # -----------------------------
-        # CASE: tool call
-        # -----------------------------
         elif resp.get("type") == "tool":
             tool_name = resp.get("tool_name")
             tool_args = resp.get("tool_args", {})
@@ -172,9 +153,6 @@ class SynthesizerNode:
             state.answer = "Unexpected LLM output."
             return state
 
-        # ------------------------------------------------------------------
-        # TOOL EXECUTION LOOP
-        # ------------------------------------------------------------------
         count = 0
         while tool_name and count < self.max_tool_calls:
             count += 1
@@ -199,7 +177,6 @@ class SynthesizerNode:
                 "content": json.dumps({"tool": tool_name, "result": out})
             })
 
-            # Tell LLM to give final answer
             messages.append({
                 "role": "system",
                 "content": (
@@ -209,9 +186,6 @@ class SynthesizerNode:
                 )
             })
 
-            # ------------------------------------------------------------------
-            # FINAL LLM call (no further tools allowed)
-            # ------------------------------------------------------------------
             try:
                 final = self.llm.chat_completion(
                     messages,
@@ -224,7 +198,6 @@ class SynthesizerNode:
                 state.answer = "Failed to produce final answer."
                 state.tool_results = tool_results
 
-                # Fallback: Generate answer from tool results
                 state.answer = self._fallback_answer(tool_results)
                 return state
 
@@ -232,7 +205,6 @@ class SynthesizerNode:
                 state.answer = "Invalid LLM follow-up."
                 state.tool_results = tool_results
 
-                # Fallback: Generate answer from tool results
                 state.answer = self._fallback_answer(tool_results)
                 return state
 
@@ -243,7 +215,6 @@ class SynthesizerNode:
                 state.answer = raw
                 state.tool_results = tool_results
 
-                # Fallback: Generate answer from tool results
                 state.answer = self._fallback_answer(tool_results)
                 return state
 
@@ -260,17 +231,12 @@ class SynthesizerNode:
             state.answer = raw
             state.tool_results = tool_results
 
-            # Fallback: Generate answer from tool results
             state.answer = self._fallback_answer(tool_results)
             return state
 
-        # ----------------------------------------
-        # FINAL return for safety
-        # ----------------------------------------
         state.answer = "Tool loop limit reached."
         state.tool_results = tool_results
 
-        # Fallback: Generate answer from tool results
         state.answer = self._fallback_answer(tool_results)
         return state
 
@@ -279,7 +245,6 @@ class SynthesizerNode:
         if not tool_results:
             return "No results available."
 
-        # Example: Summarize tool results
         summaries = []
         for result in tool_results:
             for tool_name, output in result.items():
