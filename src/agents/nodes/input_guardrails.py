@@ -225,14 +225,17 @@ Classify the user query into EXACTLY ONE of these intents:
 {intents_str}
 
 Guidelines:
+- GREETING: "hi", "hello", "hey", "thanks", "goodbye" (regardless of capitalization)
 - BOOK_RECOMMENDATION: "suggest books", "recommend something", "what should I read"
 - BOOK_SEARCH: "find book about", "search for", specific title/author
 - BOOK_AVAILABILITY: "is X available", "do you have X"
 - COPY_COUNT: "how many copies", "number of copies"
 - DUE_DATE: "when is X due", "due date for"
 - DOCUMENTATION_QUERY: "how does system work", "admin flow", "user flow"
-- GREETING: "hi", "hello", "thanks"
-- OUT_OF_SCOPE: Clearly not library-related
+- GENERAL_QUERY: Library-related but no specific action needed
+- OUT_OF_SCOPE: Clearly not library-related (weather, recipes, general knowledge)
+
+**IMPORTANT**: Simple greetings like "hi", "hello", "hey" are GREETING, not OUT_OF_SCOPE.
 
 Respond ONLY with JSON:
 {{

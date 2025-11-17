@@ -157,10 +157,18 @@ class RouterNode(BaseNode):
         elif any(k in t_low for k in ["recommend", "suggest"]):
             rule_intent = INTENT_RECOMMEND
 
-        # 4) If rule didn’t detect → LLM fallback
+        # 4) If rule didn't detect → LLM fallback
         final_intent = rule_intent or self.classifier.classify(text)
 
         # 5) **UNIVERSAL OUT-OF-SCOPE CHECK**
+        # Check if already marked OUT_OF_SCOPE by Input Guardrails
+        if final_intent == INTENT_OOS:
+            return NodeOutput.parse_obj({
+                "detected_intent": INTENT_OOS,
+                "out_of_scope": True,
+            })
+        
+        # Or if it's GENERAL_QUERY with no entities
         is_oos = (
             final_intent == INTENT_GENERAL
             and title is None

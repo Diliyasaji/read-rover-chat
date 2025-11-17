@@ -117,7 +117,7 @@ class SynthesizerNode:
         genre = args.get("genre", "").strip()
         
         # Book availability queries
-        if tool_name == "sql_check_availability":
+        if tool_name == "sql_get_availability":
             if title and len(title) > 3:
                 return f"I couldn't find a book titled '{title}' in our library. Could you please check the spelling or try a different title?"
             else:
