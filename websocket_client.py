@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Simple WebSocket client for testing the ReadRover Chat Service
 """
@@ -23,20 +22,14 @@ async def chat_client():
 
                 if not query:
                     continue
-
-                # Send the query
+                
                 await websocket.send(json.dumps({"query": query}))
-                print("Assistant:", end=" ", flush=True)
-
-                while True:
-                    try:
-                        msg = await websocket.recv()
-                    except websockets.exceptions.ConnectionClosed:
-                        print("\n❌ Connection closed by server")
-                        return
-
-                    data = json.loads(msg)
-
+                print("Assistant: ", end="", flush=True)
+                
+                full_response = ""
+                async for message in websocket:
+                    data = json.loads(message)
+                    
                     if data["type"] == "chunk":
                         print(data["content"], end="", flush=True)
 

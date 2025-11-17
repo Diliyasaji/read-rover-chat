@@ -18,31 +18,62 @@ variables:
 
 stages:
 
-#  BUILD STAGE
 - stage: Build
   displayName: "Build & Package"
   jobs:
-    - job: Build
-      pool:
-        vmImage: ubuntu-latest
+  - job: Build
+    pool:
+      vmImage: "ubuntu-latest"
+
+    steps:
+    - task: UsePythonVersion@0
+      inputs:
+        versionSpec: "$(pythonVersion)"
 
       steps:
         - task: UsePythonVersion@0
           inputs:
             versionSpec: "$(pythonVersion)"
 
-        - checkout: self
+    - script: |
+        set -e
 
-        - script: |
-            set -e
-            echo "Cleaning previous package directory..."
-            rm -rf packaged_app
-            mkdir -p packaged_app
+        echo "Cleaning previous package directory..."
+        rm -rf packaged_app
+        mkdir  packaged_app
 
-            echo "Installing dependencies..."
-            mkdir -p packaged_app/site-packages
-            python -m pip install --upgrade pip
-            python -m pip install -r requirements.txt -t packaged_app/site-packages
+        echo "⬆Installing dependencies"
+        python -m pip install --upgrade pip
+        python -m pip install -r requirements.txt -t packaged_app/
+
+        echo "Copying application files..."
+        cp main.py packaged_app/
+        cp app.py packaged_app/
+        cp requirements.txt packaged_app/
+        cp websocket_test.html packaged_app/ || true
+
+        echo "Copying project folders.."
+        cp -R src packaged_app/src
+        cp -R scripts packaged_app/scripts
+        cp -R tests packaged_app/tests || true
+        cp README.md packaged_app/ || true
+
+        echo "Build packaging completed."
+
+      displayName: "Package Application & Dependencies"
+
+
+    - task: ArchiveFiles@2
+      displayName: "Create Deployment ZIP"
+      inputs:
+        rootFolderOrFile: "packaged_app/"
+        includeRootFolder: false
+        archiveType: zip
+        archiveFile: "$(Build.ArtifactStagingDirectory)/$(artifactName).zip"
+        replaceExistingArchive: true
+
+    - publish: "$(Build.ArtifactStagingDirectory)/$(artifactName).zip"
+      artifact: "$(artifactName)"
 
             echo "Copying application files..."
             cp -R src packaged_app/src
@@ -74,38 +105,37 @@ stages:
   dependsOn: Build
 
   jobs:
-    - deployment: DeployWeb
-      displayName: "Deploy Read Rover Chat Service"
-      environment: "production"
-      pool:
-        vmImage: ubuntu-latest
+  - deployment: DeployWeb
+    environment: "production"
+    pool:
+      vmImage: ubuntu-latest
 
-      strategy:
-        runOnce:
-          deploy:
-            steps:
+    strategy:
+      runOnce:
+        deploy:
+          steps:
 
-              - download: current
-                artifact: $(artifactName)
+          - download: current
+            artifact: $(artifactName)
 
-              - task: AzureWebApp@1
-                displayName: "Deploy ZIP to Azure App Service"
-                inputs:
-                  azureSubscription: "$(azureServiceConnection)"
-                  appType: "webAppLinux"
-                  appName: "$(appName)"
-                  package: "$(Pipeline.Workspace)/$(artifactName)/$(artifactName).zip"
+          - task: AzureWebApp@1
+            displayName: "Deploy ZIP to Azure App Service"
+            inputs:
+              azureSubscription: "$(azureServiceConnection)"
+              appType: "webAppLinux"
+              appName: "$(appName)"
+              package: "$(Pipeline.Workspace)/$(artifactName)/$(artifactName).zip"
 
-              - task: AzureAppServiceSettings@1
-                displayName: "Set Startup Command"
-                inputs:
-                  azureSubscription: "$(azureServiceConnection)"
-                  appName: "$(appName)"
-                  appSettings: |
-                    [
-                      {
-                        "name": "STARTUP_COMMAND",
-                        "value": "python -m uvicorn main:app --host 0.0.0.0 --port 8000",
-                        "slotSetting": false
-                      }
-                    ]
+          - task: AzureAppServiceSettings@1
+            displayName: "Set Startup Command"
+            inputs:
+              azureSubscription: "$(azureServiceConnection)"
+              appName: "$(appName)"
+              appSettings: |
+                [
+                  {
+                    "name": "STARTUP_COMMAND",
+                    "value": "python -m uvicorn main:app --host 0.0.0.0 --port 8000",
+                    "slotSetting": false
+                  }
+                ]

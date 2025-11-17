@@ -69,14 +69,27 @@ def node_retrieve(state: ChatState):
     try:
         query = state["query"]
         qv = embed_texts([query])[0]
+        debug_print(f"Generated embedding with {len(qv)} dimensions")
         
-        # Retrieve from books collection
-        books_col = get_collection("readrover-books")
-        books_res = books_col.query(query_embeddings=[qv], n_results=3)
+        # Retrieve from books collection with error handling
+        books_res = {"documents": [[]], "metadatas": [[]]}
+        try:
+            books_col = get_collection("readrover-books")
+            books_res = books_col.query(query_embeddings=[qv], n_results=3)
+            debug_print(f"Books query successful: {len(books_res.get('documents', [[]])[0])} results")
+        except Exception as e:
+            logger.warning(f"Failed to query books collection: {e}")
+            debug_print(f"Books collection error: {e}")
         
-        # Retrieve from knowledge/documentation collection
-        knowledge_col = get_collection("readrover-knowledge")
-        knowledge_res = knowledge_col.query(query_embeddings=[qv], n_results=3)
+        # Retrieve from knowledge/documentation collection with error handling
+        knowledge_res = {"documents": [[]], "metadatas": [[]]}
+        try:
+            knowledge_col = get_collection("readrover-knowledge")
+            knowledge_res = knowledge_col.query(query_embeddings=[qv], n_results=3)
+            debug_print(f"Knowledge query successful: {len(knowledge_res.get('documents', [[]])[0])} results")
+        except Exception as e:
+            logger.warning(f"Failed to query knowledge collection: {e}")
+            debug_print(f"Knowledge collection error: {e}")
         
         # Format books context
         books_docs = books_res.get("documents", [[]])
@@ -281,14 +294,27 @@ def ask_stream(query: str, session_id: str = None):
         print("Step 2: Retrieving context from vector DB")
         try:
             qv = embed_texts([query])[0]
+            debug_print(f"Generated embedding with {len(qv)} dimensions")
             
-            # Retrieve from books collection
-            books_col = get_collection("readrover-books")
-            books_res = books_col.query(query_embeddings=[qv], n_results=3)
+            # Retrieve from books collection with error handling
+            books_res = {"documents": [[]], "metadatas": [[]]}
+            try:
+                books_col = get_collection("readrover-books")
+                books_res = books_col.query(query_embeddings=[qv], n_results=3)
+                debug_print(f"Books query successful: {len(books_res.get('documents', [[]])[0])} results")
+            except Exception as e:
+                logger.warning(f"Failed to query books collection: {e}")
+                debug_print(f"Books collection error: {e}")
             
-            # Retrieve from knowledge/documentation collection
-            knowledge_col = get_collection("readrover-knowledge")
-            knowledge_res = knowledge_col.query(query_embeddings=[qv], n_results=3)
+            # Retrieve from knowledge/documentation collection with error handling
+            knowledge_res = {"documents": [[]], "metadatas": [[]]}
+            try:
+                knowledge_col = get_collection("readrover-knowledge")
+                knowledge_res = knowledge_col.query(query_embeddings=[qv], n_results=3)
+                debug_print(f"Knowledge query successful: {len(knowledge_res.get('documents', [[]])[0])} results")
+            except Exception as e:
+                logger.warning(f"Failed to query knowledge collection: {e}")
+                debug_print(f"Knowledge collection error: {e}")
             
             # Format books context
             books_docs = books_res.get("documents", [[]])
@@ -328,12 +354,13 @@ def ask_stream(query: str, session_id: str = None):
                 context += knowledge_context
             
             if not context:
-                context = "No relevant documents found in the knowledge base."
+                context = "No relevant documents found in the knowledge base, but I can still help with general book recommendations and library information."
             
             print(f" Retrieved context: {len(context)} chars")
         except Exception as e:
             debug_print(f"Error retrieving context: {e}")
-            context = "Error retrieving context from database."
+            logger.error(f"Context retrieval failed: {e}")
+            context = "I'm having trouble accessing the full database right now, but I can still provide general book recommendations and help with library-related questions."
         
         # Step 3: Stream generation with GPT-4o
         print("Step 3: Streaming response with GPT-4o")

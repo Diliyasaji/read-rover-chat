@@ -366,3 +366,7 @@ def get_main_model():
     """Get the main model name"""
     _initialize_client()
     return _MAIN_MODEL
+
+def get_azure_client():
+    """Get the Azure OpenAI client instance (alias for compatibility)"""
+    return get_client()
