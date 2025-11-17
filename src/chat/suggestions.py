@@ -1,5 +1,5 @@
 from typing import List, Optional
-from src.core.models import UserIntent
+from src.agents.intents import UserIntent
 from src.core.logger import get_logger
 from src.adapters.sql_client import SQLClient
 import json
