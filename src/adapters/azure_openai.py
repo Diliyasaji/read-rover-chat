@@ -1,10 +1,12 @@
 import json
-from fastapi import logger
 import httpx
 from typing import List, AsyncGenerator, Sequence, Dict, Any, Optional
 from src.core.config import settings
 import os
 from openai import AzureOpenAI
+from src.core.logger import get_logger
+
+logger = get_logger(__name__)
 def convert_tools_to_functions(tools: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
     Convert OpenAI 'tools' schema to Azure 'functions' schema.

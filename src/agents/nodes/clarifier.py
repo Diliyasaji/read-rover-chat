@@ -43,13 +43,19 @@ class ClarifierNode(BaseNode):
                 prompts.append(f"Please provide the {field.replace('_', ' ')}.")
 
         if prompts:
-            log.info(f"[Clarifier] Missing fields → {prompts}")
+            # Increase retry count
+            new_retry = (state.retry_count or 0) + 1
+
+            log.info(f"[Clarifier] Retry {new_retry} → Missing fields {prompts}")
+
             return NodeOutput.parse_obj({
                 "needs_clarification": True,
-                "clarify_prompts": prompts
+                "clarify_prompts": prompts,
+                "retry_count": new_retry
             })
-
         return NodeOutput.parse_obj({
             "needs_clarification": False,
-            "clarify_prompts": []
+            "clarify_prompts": [],
+            "retry_count": state.retry_count or 0
         })
+

@@ -119,7 +119,7 @@ TOOLS: Dict[str, Dict[str, Any]] = {
                 "top_k": {
                     "type": "integer",
                     "description": "Number of top chunks to return",
-                    "default": 5
+                    "default": 3
                 },
             },
             "required": ["query"]

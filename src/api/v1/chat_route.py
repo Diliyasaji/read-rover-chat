@@ -2,40 +2,18 @@ from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, Re
 import json
 from typing import Dict, Any
 from src.core.logger import get_logger
-from src.agents.engine import Engine, Edge
 from src.agents.state import ChatState
-from src.agents.nodes.router import RouterNode
-from src.agents.nodes.clarifier import ClarifierNode
-from src.agents.nodes.synthesizer import SynthesizerNode
-from src.adapters.azure_openai import AzureOpenAIClient
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
-from src.rag.pipeline import graph, ask_stream
+from src.agents.graph import build_graph
 from src.core.chat_session import session_manager
-import json
-import asyncio
-"""Chat API routes."""
-from fastapi import APIRouter, HTTPException, status
-from src.rag.pipeline import graph
-from src.core.logger import get_logger
 from src.utils.helpers import generate_id
+import asyncio
+import uuid
 
 router = APIRouter()
 log = get_logger(__name__)
 
-llm_client = AzureOpenAIClient()
-
-nodes = {
-    "router": RouterNode(),
-    "clarifier": ClarifierNode(),
-    "synthesizer": SynthesizerNode(llm_client),
-}
-
-graph = {
-    "router": [Edge("clarifier")],
-    "clarifier": [Edge("synthesizer")],
-}
-
-engine = Engine(nodes, graph, entry="router")
+# Build and initialize graph
+graph = build_graph()
 
 @router.post("/chat")
 async def chat_endpoint(request: Request):
@@ -55,10 +33,11 @@ async def chat_endpoint(request: Request):
     )
 
     try:
-        state = engine.run(state)
+        output = graph.run({"user_message": query})
+        state = ChatState(**output)
     except Exception as e:
-        log.exception("Engine failed")
-        raise HTTPException(status_code=500, detail=f"Engine failed: {e}")
+        log.exception("Graph execution failed")
+        raise HTTPException(status_code=500, detail=f"Graph failed: {e}")
 
     if not state.answer:
         state.answer = "Sorry, I could not generate a response."
@@ -96,23 +75,22 @@ async def cleanup_expired_sessions():
 
 @router.websocket("/chat/ws")
 async def websocket_chat(websocket: WebSocket):
-    """WebSocket endpoint for real-time chat with LangGraph memory."""
+    """WebSocket endpoint for real-time chat with agent graph and guardrail."""
     await websocket.accept()
     
     # Generate unique thread ID for this WebSocket connection
-    import uuid
     thread_id = str(uuid.uuid4())
-    print(f" New WebSocket session: {thread_id}")
+    print(f"🔗 New WebSocket session: {thread_id}")
     
     # Send session info to client
     await websocket.send_text(json.dumps({
         "type": "session_started",
         "session_id": thread_id,
-        "message": f"Chat session started with LangGraph memory!"
+        "message": f"Chat session started with ReadRover!"
     }))
     
     # Send welcome message from the chatbot
-    welcome_message = "👋 Hello! I'm ReadRover, your library assistant. How can i help you today?"
+    welcome_message = "👋 Hello! I'm ReadRover, your library assistant. How can I help you today?"
     await websocket.send_text(json.dumps({
         "type": "welcome",
         "content": welcome_message,
@@ -141,41 +119,39 @@ async def websocket_chat(websocket: WebSocket):
                 "query": query
             }))
             
-            # Send streaming response using LangGraph memory
-            full_response = ""
+            # Process through agent graph (includes guardrail)
             try:
-                for chunk in ask_stream(query, thread_id):
-                    full_response += chunk
-                    await websocket.send_text(json.dumps({
-                        "type": "chunk",
-                        "content": chunk,
-                        "full_response": full_response
-                    }))
-                    # Small delay to prevent overwhelming the client
-                    await asyncio.sleep(0.01)
+                state = ChatState(
+                    user_message=query,
+                    session_id=thread_id,
+                    conversation_history=message_data.get("history", []),
+                )
                 
-                # Get message count from LangGraph state
-                from src.rag.pipeline import get_chat_history
-                history = get_chat_history(thread_id)
-                message_count = len(history)
+                # Run through agent graph (guardrail -> router -> clarifier -> search -> synthesizer)
+                output = graph.invoke({"user_message": query})
+                state = ChatState(**output)
                 
-                # Send completion message with session info
+                # Send response
                 await websocket.send_text(json.dumps({
-                    "type": "complete",
+                    "type": "response",
                     "query": query,
-                    "session_id": thread_id,
-                    "message_count": message_count
+                    "answer": state.answer or "Sorry, I could not generate a response.",
+                    "visited_nodes": state.visited_nodes,
+                    "guardrail_passed": state.guardrail_passed,
+                    "guardrail_reason": state.guardrail_reason,
                 }))
-                print(f" Completed response for: {query[:50]}{'...' if len(query) > 50 else ''} [Messages: {message_count}]")
+                
+                print(f"✅ Completed response [Nodes: {state.visited_nodes}]")
                 
             except Exception as e:
+                log.exception(f"Error processing query in agent graph")
                 await websocket.send_text(json.dumps({
                     "type": "error",
                     "message": f"Error processing query: {str(e)}"
                 }))
                 
     except WebSocketDisconnect:
-        log.info("WebSocket disconnected")
+        log.info(f"WebSocket disconnected: {thread_id}")
     except Exception as e:
         print(f"WebSocket error: {e}")
         await websocket.close(code=1000)

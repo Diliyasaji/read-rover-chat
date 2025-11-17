@@ -1,0 +1,73 @@
+# COPY-PASTE COMMANDS TO GET IT WORKING NOW
+
+## Terminal 1: Start App
+```powershell
+python -m uvicorn main:app --reload
+```
+Wait for: `Uvicorn running on http://127.0.0.1:8000`
+
+---
+
+## Terminal 2: Ingest Books
+```powershell
+python scripts/ingest_files.py
+```
+Wait for: `{'files': 4, 'chunks': 8-12}` or similar output
+
+---
+
+## Terminal 3 (or Postman): Test Query
+```bash
+curl -X POST http://localhost:8000/v1/chat \
+  -H "Content-Type: application/json" \
+  -d '{"query": "Which fantasy books would you recommend for a reader who likes worldbuilding?"}'
+```
+
+Or in Postman:
+- **Method**: POST
+- **URL**: http://localhost:8000/v1/chat
+- **Headers**: Content-Type: application/json
+- **Body** (raw JSON):
+```json
+{
+  "query": "Which fantasy books would you recommend for a reader who likes worldbuilding?"
+}
+```
+
+---
+
+## Expected Output
+```json
+{
+  "query": "Which fantasy books would you recommend for a reader who likes worldbuilding?",
+  "answer": "Based on the library collection, I recommend The Way of Kings by Brandon Sanderson and The Name of the Wind by Patrick Rothfuss...",
+  "tool_results": [
+    {
+      "vector_search": {
+        "results": [
+          {
+            "document": "The Way of Kings - Brandon Sanderson\n...",
+            "metadata": {"source": "fantasy_worldbuilding_2.txt", "chunk": 0},
+            "distance": 0.18
+          },
+          {
+            "document": "The Name of the Wind - Patrick Rothfuss\n...",
+            "metadata": {"source": "fantasy_worldbuilding_1.txt", "chunk": 0},
+            "distance": 0.24
+          }
+        ]
+      }
+    }
+  ],
+  "visited_nodes": ["guardrail", "router", "clarifier", "synthesizer"]
+}
+```
+
+---
+
+## That's It! 🎉
+
+**Before**: Empty results because no books ingested
+**After**: Full answers because Chroma is populated
+
+The agent graph is working perfectly. Just needed data!

@@ -32,6 +32,7 @@ class ChatState(TypedDict):
     guardrail_passed: bool
     guardrail_reason: str
     chat_history: list
+    retry_count: int
 
 def node_guardrail(state: ChatState):
     """First gate: Check query with GPT-4o-mini guardrail"""

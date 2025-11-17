@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Dict, Optional, Callable, List
+from typing import Dict, Optional, Callable, List, Union, Any
 from pydantic import BaseModel
 from dataclasses import dataclass
 from src.core.logger import get_logger
@@ -31,13 +31,27 @@ class Edge:
 
 class Engine:
     """
-    Simple linear engine: entry node -> sequential per graph edges (no dynamic predicate logic).
-    Graph is provided as dict(node_name -> list[Edge]).
+    Graph execution engine with predicate-based routing.
+    Supports both Edge objects and dict-based edge config.
     """
-    def __init__(self, nodes: Dict[str, BaseNode], graph: Dict[str, List[Edge]], entry: str):
+    def __init__(self, nodes: Dict[str, BaseNode], graph: Union[Dict[str, List[Edge]], Dict[str, List[Dict]]], entry: str):
         self.nodes = nodes
-        self.graph = graph
         self.entry = entry
+        
+        # Convert dict-based edges to Edge objects
+        self.graph: Dict[str, List[Edge]] = {}
+        for node_name, edges in graph.items():
+            self.graph[node_name] = []
+            for edge in edges:
+                if isinstance(edge, Edge):
+                    self.graph[node_name].append(edge)
+                elif isinstance(edge, dict):
+                    # Convert dict to Edge: {"to": "...", "pred": callable}
+                    dst = edge.get("to")
+                    pred = edge.get("pred")
+                    self.graph[node_name].append(Edge(dst=dst, predicate=pred))
+                else:
+                    raise GraphConfigError(f"Invalid edge format: {edge}")
 
     def run(self, state: BaseModel, max_steps: int = 50) -> BaseModel:
         current = self.entry
@@ -67,9 +81,14 @@ class Engine:
             # Pick next (first) edge with predicate satisfied (or no predicate)
             next_node = None
             for edge in self.graph.get(current, []):
-                if edge.predicate is None or edge.predicate(state):
-                    next_node = edge.dst
-                    break
+                try:
+                    if edge.predicate is None or edge.predicate(state):
+                        next_node = edge.dst
+                        break
+                except Exception as e:
+                    log.error(f"Predicate error for edge {current} -> {edge.dst}: {e}")
+                    # If predicate fails, try next edge
+                    continue
 
             if not next_node:
                 break

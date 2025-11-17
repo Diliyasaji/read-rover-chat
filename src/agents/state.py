@@ -13,7 +13,12 @@ class ChatState(BaseModel):
     description: Optional[str] = None
     reader_id: Optional[str] = None
     book_id: Optional[str] = None            
-    out_of_scope: bool = False              
+    out_of_scope: bool = False
+    retry_count: Optional[int] = 0
+    # Guardrail fields
+    guardrail_passed: bool = True
+    guardrail_reason: Optional[str] = None
+    guardrail_category: Optional[str] = None
 
     availability_result: Optional[Dict[str, Any]] = None
     due_date_result: Optional[Dict[str, Any]] = None
