@@ -1,7 +1,6 @@
 import os, sys
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
-# Enable debug logging by setting environment variable: DEBUG_RAG=true
 DEBUG_RAG = os.environ.get("DEBUG_RAG", "false").lower() == "true"
 
 def debug_print(*args, **kwargs):
@@ -22,7 +21,6 @@ from src.core.chat_session import session_manager
 
 logger = get_logger(__name__)
 
-# Do NOT initialize Azure/OpenAI client at import time — fetch lazily inside functions
 
 
 class ChatState(TypedDict):
@@ -36,7 +34,6 @@ class ChatState(TypedDict):
 def node_guardrail(state: ChatState):
     """First gate: Check query with GPT-4o-mini guardrail"""
     try:
-        # Pass chat history to guardrail for context-aware evaluation
         chat_history = state.get("chat_history", [])
         result = check_guardrail(state["query"], chat_history)
         
@@ -119,39 +116,55 @@ def node_retrieve(state: ChatState):
                 for d, m in zip(knowledge_list, knowledge_meta_list)
             )
         
-        # Combine both contexts
+        # Combine both contexts with explicit status
         combined_context = ""
-        if books_context:
+        has_books = bool(books_context)
+        has_docs = bool(knowledge_context)
+        
+        if has_books:
             combined_context += books_context
-        if knowledge_context:
+        if has_docs:
             if combined_context:
                 combined_context += "\n\n"
             combined_context += knowledge_context
         
         if not combined_context:
-            combined_context = "No relevant documents found in the knowledge base."
+            combined_context = "DATABASE STATUS: No books or documents found matching the query. The database search returned empty results."
+        else:
+            status = []
+            if has_books:
+                status.append("books found")
+            if has_docs:
+                status.append("documentation found")
+            combined_context = f"DATABASE STATUS: {', '.join(status).title()}\n\n{combined_context}"
         
         return {"context": combined_context}
     except Exception as e:
         debug_print(f"Error in node_retrieve: {e}")
-        return {"context": f"Error retrieving context: {str(e)}"}
+        return {"context": f"DATABASE STATUS: Database connection failed. Unable to access book collection at this time. Error: {str(e)}"}
 
 def node_generate(state: ChatState):
     """Third step: Generate answer with GPT-4o main model (only if guardrail passed)"""
     if not state.get("guardrail_passed", True):
         return {}  # Answer already set by guardrail
     
-    system_prompt = """You are a helpful library assistant for ReadRover. 
+    system_prompt = """You are ReadRover, a library assistant with access to a specific book database.
 
-IMPORTANT: You have access to two sources of information:
-1. The provided context from the knowledge base (books and documentation)
-2. The conversation history showing what the user has previously said
+CRITICAL INSTRUCTIONS:
+1. You can ONLY recommend books that are provided in the "Context from Knowledge Base" section
+2. If NO books are found in the context, you MUST say "I don't have any books in my database that match your request"
+3. NEVER make up or suggest books that aren't explicitly listed in the provided context
+4. When books are found, present them with their exact titles and any available details from the context
 
-When answering:
-- If the question refers to something the user mentioned earlier (e.g., "which book do I like", "tell me more about it"), use the conversation history to understand what they're referring to
-- If the question is about finding new books or library procedures, use the provided context
-- Be friendly, concise, and helpful
-- If the user asks about their preferences or previous mentions, acknowledge what they said in the conversation"""
+Available information sources:
+- Context from Knowledge Base: Books and documents from the ReadRover database
+- Conversation history: What the user has said previously
+
+Response rules:
+- Use ONLY the books provided in the context
+- If no books found: "I don't have any books in my database that match '[user query]'. You might want to check our physical collection or request new additions."
+- If books found: Present them with enthusiasm and detail
+- For follow-up questions about previous mentions, use conversation history"""
     
     user_prompt = f"Question: {state['query']}\n\nContext from Knowledge Base:\n{state['context']}"
     
@@ -187,17 +200,23 @@ def node_generate_stream(state: ChatState):
     
     try:
         debug_print("Starting node_generate_stream with GPT-4o")
-        system_prompt = """You are a helpful library assistant for ReadRover. 
+        system_prompt = """You are ReadRover, a library assistant with access to a specific book database.
 
-IMPORTANT: You have access to two sources of information:
-1. The provided context from the knowledge base (books and documentation)
-2. The conversation history showing what the user has previously said
+CRITICAL INSTRUCTIONS:
+1. You can ONLY recommend books that are provided in the "Context from Knowledge Base" section
+2. If NO books are found in the context, you MUST say "I don't have any books in my database that match your request"
+3. NEVER make up or suggest books that aren't explicitly listed in the provided context
+4. When books are found, present them with their exact titles and any available details from the context
 
-When answering:
-- If the question refers to something the user mentioned earlier (e.g., "which book do I like", "tell me more about it"), use the conversation history to understand what they're referring to
-- If the question is about finding new books or library procedures, use the provided context
-- Be friendly, concise, and helpful
-- If the user asks about their preferences or previous mentions, acknowledge what they said in the conversation"""
+Available information sources:
+- Context from Knowledge Base: Books and documents from the ReadRover database
+- Conversation history: What the user has said previously
+
+Response rules:
+- Use ONLY the books provided in the context
+- If no books found: "I don't have any books in my database that match '[user query]'. You might want to check our physical collection or request new additions."
+- If books found: Present them with enthusiasm and detail
+- For follow-up questions about previous mentions, use conversation history"""
         
         user_prompt = f"Question: {state['query']}\n\nContext from Knowledge Base:\n{state['context']}"
         
@@ -344,23 +363,33 @@ def ask_stream(query: str, session_id: str = None):
                     for d, m in zip(knowledge_list, knowledge_meta_list)
                 )
             
-            # Combine both contexts
+            # Combine both contexts with explicit status
             context = ""
-            if books_context:
+            has_books = bool(books_context)
+            has_docs = bool(knowledge_context)
+            
+            if has_books:
                 context += books_context
-            if knowledge_context:
+            if has_docs:
                 if context:
                     context += "\n\n"
                 context += knowledge_context
             
             if not context:
-                context = "No relevant documents found in the knowledge base, but I can still help with general book recommendations and library information."
+                context = "DATABASE STATUS: No books or documents found matching the query. The database search returned empty results."
+            else:
+                status = []
+                if has_books:
+                    status.append("books found")
+                if has_docs:
+                    status.append("documentation found")
+                context = f"DATABASE STATUS: {', '.join(status).title()}\n\n{context}"
             
             print(f" Retrieved context: {len(context)} chars")
         except Exception as e:
             debug_print(f"Error retrieving context: {e}")
             logger.error(f"Context retrieval failed: {e}")
-            context = "I'm having trouble accessing the full database right now, but I can still provide general book recommendations and help with library-related questions."
+            context = "DATABASE STATUS: Database connection failed. Unable to access book collection at this time."
         
         # Step 3: Stream generation with GPT-4o
         print("Step 3: Streaming response with GPT-4o")
