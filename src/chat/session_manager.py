@@ -7,23 +7,14 @@ from src.core.logger import get_logger
 log = get_logger(__name__)
 
 def generate_session_id() -> str:
-    """Generate a unique session ID (UUID4)."""
     return str(uuid.uuid4())
 
 class SessionManager:
-    """
-    Lightweight in-memory chat session store.
-
-    Works with tool-calling mode:
-    - Stores entire conversation history per session
-    - Allows LLM to use prior turns for follow-up questions
-    - Thread-safe for FastAPI (async endpoints use same object)
-    """
 
     def __init__(
         self,
         expiry_seconds: int = 60 * 60 * 3,
-        max_messages: int = 50    
+        max_messages: int = 50
     ):
         self.sessions: Dict[str, Dict[str, Any]] = {}
         self.expiry_seconds = expiry_seconds
@@ -38,17 +29,13 @@ class SessionManager:
                 "created": time.time(),
                 "updated": time.time(),
                 "user_id": user_id,
-                "messages": []  
+                "messages": []
             }
 
         log.debug(f"[Session] Created new session: {sid} (user={user_id})")
         return sid
 
     def ensure_session(self, session_id: Optional[str], user_id: Optional[str] = None) -> str:
-        """
-        Guarantees a valid session_id.
-        - Creates new if missing or invalid.
-        """
         if not session_id:
             return self.create_session(user_id)
 
@@ -60,11 +47,6 @@ class SessionManager:
         return session_id
 
     def append_message(self, session_id: str, role: str, content: str) -> bool:
-        """
-        Store one message:
-        - role: 'user', 'assistant', or 'tool'
-        - content: str
-        """
         with self._lock:
             s = self.sessions.get(session_id)
             if not s:
@@ -92,11 +74,6 @@ class SessionManager:
             return list(s["messages"]) if s else []
 
     def get_llm_ready_messages(self, session_id: str) -> List[Dict[str, str]]:
-        """
-        Format messages for LLM chat:
-        - Converts stored timestamps away
-        - Preserves role & content
-        """
         msgs = self.get_messages(session_id)
         return [
             {"role": m["role"], "content": m["content"]}
@@ -104,10 +81,6 @@ class SessionManager:
         ]
 
     def cleanup_expired(self):
-        """
-        Remove sessions older than expiry_seconds.
-        Should be called from a background task (optional).
-        """
         now = time.time()
 
         with self._lock:
@@ -121,8 +94,5 @@ class SessionManager:
                 self.sessions.pop(sid, None)
 
     def delete_session(self, session_id: str):
-        """
-        Explicitly delete a session (e.g., logout).
-        """
         with self._lock:
             return self.sessions.pop(session_id, None)

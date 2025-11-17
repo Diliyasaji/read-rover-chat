@@ -19,46 +19,40 @@ log = get_logger(__name__)
 
 
 def build_graph():
-    """Build LangGraph with all NEW specialized nodes"""
 
     llm = AzureOpenAIClient()
 
-    # Build all nodes (Team assignments in comments)
-    input_guardrails = InputGuardrailsNode()  # Diliya
+    input_guardrails = InputGuardrailsNode()
     router = RouterNode()
-    enhanced_clarifier = EnhancedClarifierNode()  # Jino
-    tool_executor = ToolExecutorNode()  # Rohith
-    sql_query = SQLQueryNode()  # Rohith
-    vector_search = VectorSearchNode()  # Vaishnavi
-    output_formatter = OutputFormatterNode()  # Jino
-    output_guardrails = OutputGuardrailsNode()  # Diliya
+    enhanced_clarifier = EnhancedClarifierNode()
+    tool_executor = ToolExecutorNode()
+    sql_query = SQLQueryNode()
+    vector_search = VectorSearchNode()
+    output_formatter = OutputFormatterNode()
+    output_guardrails = OutputGuardrailsNode()
     
-    # Old nodes (for fallback)
     search = SearchNode(llm)
     synthesizer = SynthesizerNode(llm)
 
     workflow = StateGraph(ChatState)
 
-    # Add new specialized nodes
     workflow.add_node("router", lambda state: router.process(state).dict(exclude_none=True))
     workflow.add_node("clarifier", lambda state: enhanced_clarifier.process(state).dict(exclude_none=True))
     workflow.add_node("tool_executor", lambda state: tool_executor.process(state).dict(exclude_none=True))
     workflow.add_node("sql_query", lambda state: sql_query.process(state).dict(exclude_none=True))
     workflow.add_node("vector_search", lambda state: vector_search.process(state).dict(exclude_none=True))
     workflow.add_node("synthesizer", lambda state: synthesizer.process(state).dict(exclude_none=True))
-    workflow.add_node("output_formatter", lambda state: output_formatter.process(state).dict(exclude_none=True))
     workflow.add_node("output_guardrails", lambda state: output_guardrails.process(state).dict(exclude_none=True))
+    workflow.add_node("output_formatter", lambda state: output_formatter.process(state).dict(exclude_none=True))
 
     workflow.set_entry_point("router")
 
-    # Router → Clarifier OR END (if out_of_scope)
     workflow.add_conditional_edges(
         "router",
         lambda state: "end" if getattr(state, "out_of_scope", False) else "clarifier",
         {"end": END, "clarifier": "clarifier"}
     )
 
-    # Clarifier → Tool Executor OR END (if needs clarification or max retries)
     workflow.add_conditional_edges(
         "clarifier",
         lambda state: (
@@ -69,7 +63,6 @@ def build_graph():
         {"end": END, "tool_executor": "tool_executor"}
     )
 
-    # Tool Executor → SQL Query OR Vector Search (based on selected tools)
     workflow.add_conditional_edges(
         "tool_executor",
         lambda state: (
@@ -79,22 +72,21 @@ def build_graph():
         {"sql_query": "sql_query", "vector_search": "vector_search"}
     )
 
-    # Both SQL and Vector → Synthesizer
     workflow.add_edge("sql_query", "synthesizer")
     workflow.add_edge("vector_search", "synthesizer")
 
-    # Synthesizer → Output Formatter
-    workflow.add_edge("synthesizer", "output_formatter")
+    workflow.add_edge("synthesizer", "output_guardrails")
 
-    # Output Formatter → Output Guardrails
-    workflow.add_edge("output_formatter", "output_guardrails")
+    workflow.add_conditional_edges(
+        "output_guardrails",
+        lambda state: "output_formatter" if getattr(state, "output_validated", False) else "end",
+        {"output_formatter": "output_formatter", "end": END}
+    )
 
-    # Output Guardrails → END
-    workflow.add_edge("output_guardrails", END)
+    workflow.add_edge("output_formatter", END)
 
     app = workflow.compile()
 
-    # Try drawing graph
     try:
         png_bytes = app.get_graph().draw_mermaid_png()
         with open("workflow_graph.png", "wb") as f:
@@ -102,20 +94,17 @@ def build_graph():
     except:
         log.debug("Graph rendering unavailable")
 
-    # Wrapper that fires INPUT guardrails BEFORE the workflow
     class GuardrailApp:
         def __init__(self, input_guardrail_node, compiled_app):
             self.input_guardrails = input_guardrail_node
             self.app = compiled_app
 
         def run(self, input_state, config=None):
-            """Execute input guardrails first, then workflow"""
             state = ChatState(**input_state) if isinstance(input_state, dict) else input_state
             
             if not hasattr(state, 'visited_nodes') or state.visited_nodes is None:
                 state.visited_nodes = []
 
-            # Input Guardrails (Diliya)
             try:
                 log.info("→ Executing: input_guardrails")
                 out = self.input_guardrails.process(state)
@@ -126,15 +115,19 @@ def build_graph():
                 log.error(f"Input Guardrails error: {e}")
                 return state
 
-            # Blocked by guardrails
             if not getattr(state, "guardrail_passed", True):
-                log.info("Input Guardrails blocked query")
+                log.info("Input Guardrails blocked query - routing to synthesizer for response")
+                from src.agents.nodes.synthesizer import SynthesizerNode
+                synthesizer = SynthesizerNode(llm)
+                synth_output = synthesizer.process(state)
+                if hasattr(synth_output, 'answer'):
+                    state.answer = synth_output.answer
+                elif isinstance(synth_output, dict) and 'answer' in synth_output:
+                    state.answer = synth_output['answer']
                 return state
 
-            # Run LangGraph workflow - convert state to dict for invoke
             result = self.app.invoke(state.dict(), config)
             
-            # Convert result back to ChatState
             if isinstance(result, dict):
                 for k, v in result.items():
                     setattr(state, k, v)
@@ -142,3 +135,4 @@ def build_graph():
             return state
 
     return GuardrailApp(input_guardrails, app)
+

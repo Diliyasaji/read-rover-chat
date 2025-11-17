@@ -1,4 +1,3 @@
-# src/agents/nodes/router.py
 from __future__ import annotations
 import re
 from typing import Optional
@@ -10,7 +9,6 @@ from src.adapters.azure_openai import AzureOpenAIClient
 
 log = get_logger(__name__)
 
-# Intent labels
 INTENT_RECOMMEND     = "BOOK_RECOMMENDATION"
 INTENT_AVAILABILITY  = "BOOK_AVAILABILITY"
 INTENT_DUE_DATE      = "DUE_DATE"
@@ -21,9 +19,6 @@ INTENT_GREETING      = "GREETING"
 INTENT_OOS           = "OUT_OF_SCOPE"
 
 
-# ------------------------------------------------------------
-# Documentation (RAG) identification
-# ------------------------------------------------------------
 DOC_PATTERNS = [
     r"user flow",
     r"admin flow",
@@ -41,31 +36,23 @@ def is_doc_query(text: str) -> bool:
     return any(re.search(p, t, flags=re.I) for p in DOC_PATTERNS)
 
 
-# ------------------------------------------------------------
-# Slot extraction helpers
-# ------------------------------------------------------------
 def extract_title(text: str) -> Optional[str]:
-    # "Quoted Title"
     m = re.search(r'"([^"]+)"', text)
     if m:
         return m.group(1).strip()
 
-    # “copies of X”
     m = re.search(r'copies of ([\w\s\.\'\-:,&]+)', text, flags=re.I)
     if m:
         return m.group(1).strip().rstrip(" ?.")
 
-    # “do you have X”
     m = re.search(r'do you have ([\w\s\.\'\-:,&]+)', text, flags=re.I)
     if m:
         return m.group(1).strip().rstrip(" ?.")
 
-    # “is X available”
     m = re.search(r'is ([\w\s\.\'\-:,&]+) available', text, flags=re.I)
     if m:
         return m.group(1).strip()
 
-    # Capitalized sequence fallback
     caps = re.findall(r'\b([A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+)*)\b', text)
     if caps:
         return caps[-1].strip()
@@ -83,12 +70,8 @@ def extract_reader_id(text: str) -> Optional[str]:
     return m.group(1) if m else None
 
 
-# ------------------------------------------------------------
-# LLM fallback classifier
-# ------------------------------------------------------------
 class IntentClassifier:
     def __init__(self):
-        # Use faster GPT-4o-mini for intent classification
         self.llm = AzureOpenAIClient(deployment="gpt-4o-mini")
 
     def classify(self, text: str) -> str:
@@ -120,9 +103,6 @@ class IntentClassifier:
         return label if label in allowed else INTENT_GENERAL
 
 
-# ------------------------------------------------------------
-# MAIN ROUTER NODE
-# ------------------------------------------------------------
 class RouterNode(BaseNode):
     def __init__(self, name="router"):
         super().__init__(name)
@@ -134,8 +114,6 @@ class RouterNode(BaseNode):
 
         log.info(f"[RouterNode] Processing: {text}")
 
-        # 0) **RESPECT INPUT GUARDRAILS INTENT**
-        # If Input Guardrails already detected GREETING or OUT_OF_SCOPE, don't override
         if hasattr(state, 'detected_intent') and state.detected_intent:
             existing_intent = state.detected_intent.value if hasattr(state.detected_intent, 'value') else state.detected_intent
             if existing_intent in ["GREETING", "OUT_OF_SCOPE"]:
@@ -145,14 +123,12 @@ class RouterNode(BaseNode):
                         "detected_intent": INTENT_OOS,
                         "out_of_scope": True,
                     })
-                else:  # GREETING
+                else:
                     return NodeOutput.parse_obj({
                         "detected_intent": INTENT_GREETING,
-                        "out_of_scope": False,
-                        "answer": "Hello! How can I help you with our library today?"
+                        "out_of_scope": False
                     })
 
-        # 1) ⛳ DOCUMENTATION / RAG
         if is_doc_query(text):
             return NodeOutput.parse_obj({
                 "detected_intent": INTENT_DOCUMENTATION,
@@ -160,12 +136,10 @@ class RouterNode(BaseNode):
                 "out_of_scope": False,
             })
 
-        # 2) Extract slots
         title = extract_title(text)
         book_id = extract_book_id(text)
         reader_id = extract_reader_id(text)
 
-        # 3) RULE-BASED intent (exact and reliable)
         rule_intent = None
         if any(k in t_low for k in ["copies of", "how many copies", "copy count"]):
             rule_intent = INTENT_COPY_COUNT
@@ -176,33 +150,26 @@ class RouterNode(BaseNode):
         elif any(k in t_low for k in ["recommend", "suggest"]):
             rule_intent = INTENT_RECOMMEND
 
-        # 4) If rule didn't detect → LLM fallback
         final_intent = rule_intent or self.classifier.classify(text)
 
-        # 5) **UNIVERSAL OUT-OF-SCOPE CHECK**
-        # Check if already marked OUT_OF_SCOPE by Input Guardrails
         if final_intent == INTENT_OOS:
             return NodeOutput.parse_obj({
                 "detected_intent": INTENT_OOS,
                 "out_of_scope": True,
             })
-        
-        # Or if it's GENERAL_QUERY with no entities
-        is_oos = (
-            final_intent == INTENT_GENERAL
-            and title is None
-            and book_id is None
-            and reader_id is None
-            and not is_doc_query(text)
-        )
 
-        if is_oos:
-            return NodeOutput.parse_obj({
-                "detected_intent": INTENT_OOS,
-                "out_of_scope": True,
-            })
+        if final_intent == INTENT_GENERAL:
+            library_keywords = ["book", "library", "read", "borrow", "loan", "reserve", "author", "title"]
+            has_library_context = any(kw in t_low for kw in library_keywords)
 
-        # 6) Valid library query
+            if not has_library_context and title is None and book_id is None and reader_id is None:
+                return NodeOutput.parse_obj({
+                    "detected_intent": INTENT_OOS,
+                    "out_of_scope": True,
+                })
+            elif has_library_context:
+                final_intent = INTENT_RECOMMEND
+
         return NodeOutput.parse_obj({
             "detected_intent": final_intent,
             "title": title,

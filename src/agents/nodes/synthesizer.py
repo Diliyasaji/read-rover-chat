@@ -1,5 +1,3 @@
-# src/agents/nodes/synthesizer.py
-
 import json
 from typing import List, Dict, Any, Set, Optional
 
@@ -36,7 +34,6 @@ class SynthesizerNode:
         self.llm = llm or AzureOpenAIClient()
         self.max_tool_calls = 3
 
-    # ------------------------------------------------------------------
     def _build_initial_messages(self, state: ChatState) -> List[Dict[str, Any]]:
         ctx = []
         if state.detected_intent:
@@ -52,13 +49,23 @@ class SynthesizerNode:
 
         extracted = "\n".join(ctx) or "none"
 
-        return [
+        messages = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "system", "content": f"Extracted context:\n{extracted}"},
-            {"role": "user", "content": state.user_message},
         ]
 
-    # ------------------------------------------------------------------
+        if state.conversation_history:
+            recent_history = state.conversation_history[-10:]
+            for msg in recent_history:
+                messages.append({
+                    "role": msg.get("role", "user"),
+                    "content": msg.get("content", "")
+                })
+
+        messages.append({"role": "user", "content": state.user_message})
+
+        return messages
+
     def _parse_json(self, text: str) -> Dict[str, Any]:
         text = text.strip()
 
@@ -71,7 +78,6 @@ class SynthesizerNode:
 
         return json.loads(text)
 
-    # ------------------------------------------------------------------
     def _execute_tool(self, tool_name: str, args: Dict[str, Any]):
         tool = TOOLS.get(tool_name)
         if not tool:
@@ -83,7 +89,6 @@ class SynthesizerNode:
             log.exception("Tool execution failed")
             return {"error": str(e)}
 
-    # ------------------------------------------------------------------
     def _is_empty(self, tool_name: str, out: Dict[str, Any]) -> bool:
         if not out:
             return True
@@ -91,7 +96,6 @@ class SynthesizerNode:
         if out.get("error"):
             return True
 
-        # SQL outputs
         if tool_name.startswith("sql"):
             if out.get("total_count") == 0:
                 return True
@@ -100,37 +104,30 @@ class SynthesizerNode:
             if out.get("due_date_rows") == []:
                 return True
 
-        # Vector search
         if tool_name == "vector_search":
             return len(out.get("results", [])) == 0
 
         return False
 
-    # ------------------------------------------------------------------
     def _generate_friendly_empty_message(self, tool_name: str, args: Dict[str, Any], state: ChatState) -> str:
-        """Generate user-friendly messages when tools return empty results."""
-        
-        # Extract key info
+
         title = args.get("title", "").strip()
         book_id = args.get("book_id")
         reader_id = args.get("reader_id")
         genre = args.get("genre", "").strip()
-        
-        # Book availability queries
+
         if tool_name == "sql_get_availability":
             if title and len(title) > 3:
                 return f"I couldn't find a book titled '{title}' in our library. Could you please check the spelling or try a different title?"
             else:
                 return "I need the book title to check availability. Which book would you like to know about?"
-        
-        # Copy count queries
+
         if tool_name == "sql_copy_count":
             if title and len(title) > 3:
                 return f"I couldn't find '{title}' in our collection. Please verify the title or ask about a different book."
             else:
                 return "Please specify which book you'd like to know the copy count for."
-        
-        # Due date queries
+
         if tool_name == "sql_due_dates":
             if book_id and reader_id:
                 return f"No loan record found for book ID {book_id} and reader ID {reader_id}. The book may not be currently borrowed."
@@ -138,34 +135,70 @@ class SynthesizerNode:
                 return f"Reader ID {reader_id} has no books currently checked out."
             else:
                 return "I need both the book ID and reader ID to check due dates. Could you provide those details?"
-        
-        # Recommendation queries
+
         if tool_name == "vector_search":
             if genre:
                 return f"I couldn't find specific recommendations for '{genre}' genre at the moment. Would you like to try a different genre or browse our general collection?"
             else:
                 return "I'm having trouble finding recommendations right now. Could you please be more specific about what kind of books you're interested in?"
-        
-        # Generic fallback
+
         return "I couldn't find the information you're looking for. Could you please provide more details or rephrase your question?"
 
-    # ------------------------------------------------------------------
     def process(self, state: ChatState) -> ChatState:
         log.info("[Synthesizer] Starting")
 
-        # CLARIFICATION REQUEST CHECK
         if state.needs_clarification and state.clarify_prompts:
             log.info("[Synthesizer] Returning clarification prompts to user")
             clarification_text = " ".join(state.clarify_prompts)
             state.answer = clarification_text
             return state
 
-        # OUT-OF-SCOPE SHORT CIRCUIT
-        if state.out_of_scope:
-            state.answer = (
-                "Sorry — that question is outside the library system scope. "
-                "I can help with book availability, recommendations, due dates, and documentation."
-            )
+        if state.out_of_scope or not state.guardrail_passed:
+            log.info("[Synthesizer] Generating response for rejected/out-of-scope query")
+
+            context = []
+            if state.guardrail_reason:
+                context.append(f"Rejection reason: {state.guardrail_reason}")
+            if state.guardrail_category:
+                context.append(f"Category: {state.guardrail_category}")
+
+            context_str = "\n".join(context) if context else "Query is not about library/books"
+
+            system_msg = f"""You are ReadRover, a helpful library assistant.
+
+The user's query was identified as out-of-scope or violated content guidelines.
+
+Context:
+{context_str}
+
+Your task:
+1. Politely explain why you cannot help with this specific request
+2. Redirect them to library-related topics you CAN help with
+3. Be friendly and encouraging
+4. Keep it brief (2-3 sentences max)
+
+Examples:
+- For non-English: "I can only communicate in English. Please ask me about library books or services in English!"
+- For off-topic: "I'm here to help with library books and services. What can I assist you with regarding our collection?"
+- For greetings misclassified: Just respond naturally
+
+Respond naturally without mentioning technical terms like 'out of scope' or 'guardrails'."""
+
+            messages = [
+                {"role": "system", "content": system_msg},
+                {"role": "user", "content": state.user_message}
+            ]
+
+            try:
+                resp = self.llm.chat_completion(messages, temperature=0.7, max_tokens=150)
+                if resp.get("type") == "message":
+                    state.answer = resp.get("message", "I can only help with library and book-related queries.")
+                else:
+                    state.answer = "I can only help with library and book-related queries."
+            except Exception as e:
+                log.error(f"LLM error for out-of-scope: {e}")
+                state.answer = "I'm here to help with library books and services. How can I assist you?"
+
             state.tool_results = []
             return state
 
@@ -174,9 +207,6 @@ class SynthesizerNode:
         tool_results = []
         called = set()
 
-        # ------------------------------------------------------------------
-        # FIRST LLM CALL
-        # ------------------------------------------------------------------
         try:
             resp = self.llm.chat_completion(
                 messages,
@@ -189,9 +219,6 @@ class SynthesizerNode:
             state.answer = "Internal LLM error."
             return state
 
-        # -----------------------------
-        # CASE: normal LLM message
-        # -----------------------------
         if resp.get("type") == "message":
             raw = resp.get("message", "")
             try:
@@ -211,9 +238,6 @@ class SynthesizerNode:
             tool_name = js.get("tool")
             tool_args = js.get("args", {})
 
-        # -----------------------------
-        # CASE: tool call
-        # -----------------------------
         elif resp.get("type") == "tool":
             tool_name = resp.get("tool_name")
             tool_args = resp.get("tool_args", {})
@@ -222,9 +246,6 @@ class SynthesizerNode:
             state.answer = "Unexpected LLM output."
             return state
 
-        # ------------------------------------------------------------------
-        # TOOL EXECUTION LOOP
-        # ------------------------------------------------------------------
         count = 0
         while tool_name and count < self.max_tool_calls:
             count += 1
@@ -240,19 +261,17 @@ class SynthesizerNode:
             tool_results.append({tool_name: out})
 
             if self._is_empty(tool_name, out):
-                # Generate user-friendly error message based on intent and tool
                 friendly_msg = self._generate_friendly_empty_message(tool_name, tool_args, state)
                 state.answer = friendly_msg
                 state.tool_results = tool_results
                 return state
-            
+
             messages.append({
                 "role": "assistant",
                 "content": json.dumps({"tool": tool_name, "result": out})
             })
 
 
-            # Tell LLM to give final answer
             messages.append({
                 "role": "system",
                 "content": (
@@ -262,9 +281,6 @@ class SynthesizerNode:
                 )
             })
 
-            # ------------------------------------------------------------------
-            # FINAL LLM call (no further tools allowed)
-            # ------------------------------------------------------------------
             try:
                 final = self.llm.chat_completion(
                     messages,
@@ -305,9 +321,6 @@ class SynthesizerNode:
             state.tool_results = tool_results
             return state
 
-        # ----------------------------------------
-        # FINAL return for safety
-        # ----------------------------------------
         state.answer = "Tool loop limit reached."
         state.tool_results = tool_results
         return state
