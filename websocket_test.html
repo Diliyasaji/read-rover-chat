@@ -13,11 +13,29 @@
             margin-bottom: 10px;
             background-color: #ffffff;
         }
-        .message { margin-bottom: 12px; line-height: 1.4; }
+        .message { margin-bottom: 12px; line-height: 1.4; position: relative; }
         .user { color: #0059d6; font-weight: bold; }
         .assistant { color: #008b00; }
         .system { color: #777; font-style: italic; }
         .error { color: #cc0000; font-weight: bold; }
+        .feedback-buttons { 
+            display: inline-flex; 
+            gap: 8px; 
+            margin-left: 10px;
+            opacity: 0.6;
+        }
+        .feedback-buttons:hover { opacity: 1; }
+        .feedback-btn {
+            cursor: pointer;
+            padding: 4px 8px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            background: #f5f5f5;
+            font-size: 12px;
+        }
+        .feedback-btn:hover { background: #e0e0e0; }
+        .feedback-btn.selected { background: #4CAF50; color: white; border-color: #4CAF50; }
+        .feedback-btn.negative { background: #f44336; color: white; border-color: #f44336; }
         #input-container { display: flex; gap: 10px; }
         #queryInput { flex: 1; padding: 10px; font-size: 15px; }
         #sendButton { padding: 10px 20px; font-size: 15px; cursor: pointer; }
@@ -39,88 +57,30 @@
     <div id="status">Status: Disconnected</div>
 </div>
 
-<<<<<<< HEAD
 <script>
     let ws = null;
     let currentResponseId = null;
-=======
-        function connect() {
-            ws = new WebSocket('ws://localhost:8000/v1/chat/ws');
-            
-            ws.onopen = function(event) {
-                updateStatus('Connected');
-                addMessage('System', 'Connected to ReadRover Chat Service', 'system');
-            };
-            
-            ws.onmessage = function(event) {
-                const data = JSON.parse(event.data);
-                
-                switch(data.type) {
-                    case 'session_started':
-                        updateStatus(`Connected (Session: ${data.session_id.substring(0,8)}...)`);
-                        break;
-                    
-                    case 'welcome':
-                        // Display the chatbot's welcome message
-                        addMessage('Assistant', data.content, 'assistant');
-                        break;
-                        
-                    case 'query_received':
-                        addMessage('System', `Processing: "${data.query}"`, 'system');
-                        currentResponse = '';
-                        // Create unique ID for this response
-                        messageCounter++;
-                        break;
-                        
-                    case 'chunk':
-                        const uniqueId = `response-${messageCounter}`;
-                        const existingMsg = document.getElementById(uniqueId);
-                        
-                        if (!existingMsg) {
-                            // First chunk - create a new assistant message
-                            addMessage('Assistant', data.full_response, 'assistant', uniqueId);
-                        } else {
-                            // Update the existing assistant message with the full response so far
-                            updateCurrentResponse(data.full_response, messageCounter);
-                        }
-                        currentResponse = data.full_response;
-                        break;
-                        
-                    case 'complete':
-                        // Response is complete - show system message with session info
-                        const msgCount = data.message_count || 0;
-                        addMessage('System', `Response complete (${msgCount} messages in session)`, 'system');
-                        currentResponse = ''; // Reset for next query
-                        break;
-                        
-                    case 'error':
-                        addMessage('Error', data.message, 'error');
-                        break;
-                }
-            };
-            
-            ws.onclose = function(event) {
-                updateStatus('Disconnected');
-                addMessage('System', 'Disconnected from server', 'system');
-            };
-            
-            ws.onerror = function(error) {
-                updateStatus('Error');
-                addMessage('Error', 'WebSocket error occurred', 'error');
-            };
-        }
->>>>>>> d417ace10c31f474d0208a5b66a0ed4742635fc9
 
     function connect() {
         ws = new WebSocket("ws://localhost:8000/v1/chat/ws");
 
         ws.onopen = () => {
             updateStatus("Connected");
-            addMessage("System", "Connected to ReadRover server", "system");
         };
 
         ws.onmessage = (event) => {
             const data = JSON.parse(event.data);
+
+            if (data.type === "session_started") {
+                updateStatus(`Connected (Session: ${data.session_id.substring(0,8)}...)`);
+                addMessage("System", data.message, "system");
+                return;
+            }
+
+            if (data.type === "welcome") {
+                addMessage("Assistant", data.content, "assistant");
+                return;
+            }
 
             if (data.type === "query_received") {
                 addMessage("System", `Processing: "${data.query}"`, "system");
@@ -128,19 +88,34 @@
                 return;
             }
 
-            if (data.type === "chunk") {
-                updateStreamingMessage(data.full_response);
+            if (data.type === "progress") {
+                addMessage("System", data.status, "system", "progress-msg");
                 return;
             }
 
-            if (data.type === "complete") {
-                addMessage("System", "Response complete", "system");
+            if (data.type === "response") {
+                // Remove progress message if exists
+                const progressMsg = document.getElementById("progress-msg");
+                if (progressMsg) progressMsg.remove();
+                
+                const msgId = `msg-${Date.now()}`;
+                addMessage("Assistant", data.answer, "assistant", msgId);
+                addFeedbackButtons(msgId);
+                
+                if (data.detected_intent) {
+                    addMessage("System", `Intent: ${data.detected_intent}`, "system");
+                }
                 currentResponseId = null;
                 return;
             }
 
             if (data.type === "error") {
+                // Remove progress message if exists
+                const progressMsg = document.getElementById("progress-msg");
+                if (progressMsg) progressMsg.remove();
+                
                 addMessage("Error", data.message, "error");
+                currentResponseId = null;
                 return;
             }
         };
@@ -177,21 +152,41 @@
         messages.scrollTop = messages.scrollHeight;
     }
 
-    function updateStreamingMessage(text) {
-        const messages = document.getElementById("messages");
-        let msg = document.getElementById(currentResponseId);
+    function addFeedbackButtons(messageId) {
+        const msg = document.getElementById(messageId);
+        if (!msg) return;
 
-        if (!msg) {
-            msg = document.createElement("div");
-            msg.id = currentResponseId;
-            msg.className = "message";
-            msg.innerHTML = `<span class="assistant"><strong>Assistant:</strong> ${text}</span>`;
-            messages.appendChild(msg);
+        const buttonsDiv = document.createElement("span");
+        buttonsDiv.className = "feedback-buttons";
+        buttonsDiv.innerHTML = `
+            <button class="feedback-btn" onclick="sendFeedback('${messageId}', 'positive')">👍</button>
+            <button class="feedback-btn" onclick="sendFeedback('${messageId}', 'negative')">👎</button>
+        `;
+        msg.appendChild(buttonsDiv);
+    }
+
+    function sendFeedback(messageId, feedbackType) {
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+
+        // Visual feedback
+        const buttons = document.querySelectorAll(`#${messageId} .feedback-btn`);
+        buttons.forEach(btn => btn.classList.remove('selected', 'negative'));
+        
+        const clickedBtn = event.target;
+        if (feedbackType === 'positive') {
+            clickedBtn.classList.add('selected');
         } else {
-            msg.innerHTML = `<span class="assistant"><strong>Assistant:</strong> ${text}</span>`;
+            clickedBtn.classList.add('negative');
         }
 
-        messages.scrollTop = messages.scrollHeight;
+        // Send feedback to server
+        ws.send(JSON.stringify({
+            type: "feedback",
+            feedback: feedbackType,
+            message_id: messageId
+        }));
+
+        console.log(`Feedback sent: ${feedbackType} for ${messageId}`);
     }
 
     function updateStatus(text) {

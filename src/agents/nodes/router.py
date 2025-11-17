@@ -87,7 +87,8 @@ def extract_reader_id(text: str) -> Optional[str]:
 # ------------------------------------------------------------
 class IntentClassifier:
     def __init__(self):
-        self.llm = AzureOpenAIClient()
+        # Use faster GPT-4o-mini for intent classification
+        self.llm = AzureOpenAIClient(deployment="gpt-4o-mini")
 
     def classify(self, text: str) -> str:
         prompt = (
@@ -102,7 +103,7 @@ class IntentClassifier:
         ]
 
         try:
-            resp = self.llm.chat_completion(messages, temperature=0.0, max_tokens=10)
+            resp = self.llm.chat_completion(messages, temperature=0.0, max_tokens=5)
             if resp.get("type") == "message":
                 label = resp.get("message", "").strip()
             else:

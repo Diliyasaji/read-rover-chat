@@ -74,10 +74,12 @@ def build_graph():
             self.guardrail = guardrail_node
             self.app = compiled_app
 
-        def run(self, input_dict: dict, config=None):
+        def run(self, input_state, config=None):
             """Execute guardrail first, then workflow"""
-            state = ChatState(**input_dict) if isinstance(input_dict, dict) else input_dict
-            state.visited_nodes = []
+            state = ChatState(**input_state) if isinstance(input_state, dict) else input_state
+            
+            if not hasattr(state, 'visited_nodes') or state.visited_nodes is None:
+                state.visited_nodes = []
 
             # Guardrail
             try:
@@ -95,7 +97,14 @@ def build_graph():
                 log.info("Guardrail blocked query")
                 return state
 
-            # Run LangGraph workflow
-            return self.app.run(state, config)
+            # Run LangGraph workflow - convert state to dict for invoke
+            result = self.app.invoke(state.dict(), config)
+            
+            # Convert result back to ChatState
+            if isinstance(result, dict):
+                for k, v in result.items():
+                    setattr(state, k, v)
+            
+            return state
 
     return GuardrailApp(guardrail, app)

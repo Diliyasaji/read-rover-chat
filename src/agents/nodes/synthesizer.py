@@ -107,8 +107,58 @@ class SynthesizerNode:
         return False
 
     # ------------------------------------------------------------------
+    def _generate_friendly_empty_message(self, tool_name: str, args: Dict[str, Any], state: ChatState) -> str:
+        """Generate user-friendly messages when tools return empty results."""
+        
+        # Extract key info
+        title = args.get("title", "").strip()
+        book_id = args.get("book_id")
+        reader_id = args.get("reader_id")
+        genre = args.get("genre", "").strip()
+        
+        # Book availability queries
+        if tool_name == "sql_check_availability":
+            if title and len(title) > 3:
+                return f"I couldn't find a book titled '{title}' in our library. Could you please check the spelling or try a different title?"
+            else:
+                return "I need the book title to check availability. Which book would you like to know about?"
+        
+        # Copy count queries
+        if tool_name == "sql_copy_count":
+            if title and len(title) > 3:
+                return f"I couldn't find '{title}' in our collection. Please verify the title or ask about a different book."
+            else:
+                return "Please specify which book you'd like to know the copy count for."
+        
+        # Due date queries
+        if tool_name == "sql_due_dates":
+            if book_id and reader_id:
+                return f"No loan record found for book ID {book_id} and reader ID {reader_id}. The book may not be currently borrowed."
+            elif reader_id:
+                return f"Reader ID {reader_id} has no books currently checked out."
+            else:
+                return "I need both the book ID and reader ID to check due dates. Could you provide those details?"
+        
+        # Recommendation queries
+        if tool_name == "vector_search":
+            if genre:
+                return f"I couldn't find specific recommendations for '{genre}' genre at the moment. Would you like to try a different genre or browse our general collection?"
+            else:
+                return "I'm having trouble finding recommendations right now. Could you please be more specific about what kind of books you're interested in?"
+        
+        # Generic fallback
+        return "I couldn't find the information you're looking for. Could you please provide more details or rephrase your question?"
+
+    # ------------------------------------------------------------------
     def process(self, state: ChatState) -> ChatState:
         log.info("[Synthesizer] Starting")
+
+        # CLARIFICATION REQUEST CHECK
+        if state.needs_clarification and state.clarify_prompts:
+            log.info("[Synthesizer] Returning clarification prompts to user")
+            clarification_text = " ".join(state.clarify_prompts)
+            state.answer = clarification_text
+            return state
 
         # OUT-OF-SCOPE SHORT CIRCUIT
         if state.out_of_scope:
@@ -133,7 +183,7 @@ class SynthesizerNode:
                 tools=schemas,
                 tool_choice="auto",
                 temperature=0.0,
-                max_tokens=400,
+                max_tokens=250,
             )
         except Exception:
             state.answer = "Internal LLM error."
@@ -190,7 +240,9 @@ class SynthesizerNode:
             tool_results.append({tool_name: out})
 
             if self._is_empty(tool_name, out):
-                state.answer = f"No data found for {tool_args}"
+                # Generate user-friendly error message based on intent and tool
+                friendly_msg = self._generate_friendly_empty_message(tool_name, tool_args, state)
+                state.answer = friendly_msg
                 state.tool_results = tool_results
                 return state
             
@@ -219,7 +271,7 @@ class SynthesizerNode:
                     tools=[],
                     tool_choice="none",
                     temperature=0.0,
-                    max_tokens=400,
+                    max_tokens=300,
                 )
             except Exception:
                 state.answer = "Failed to produce final answer."

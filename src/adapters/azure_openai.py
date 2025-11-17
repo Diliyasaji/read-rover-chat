@@ -33,11 +33,11 @@ class AzureOpenAIClient:
     Fully supports GPT-4o (Azure, 2024-05-01-preview).
     """
 
-    def __init__(self):
+    def __init__(self, deployment: Optional[str] = None):
         self.endpoint = settings.azure_openai_endpoint.rstrip("/")
         self.api_key = settings.azure_openai_api_key
         self.version = settings.azure_openai_api_version
-        self.chat_deployment = settings.azure_openai_chat_deployment
+        self.chat_deployment = deployment or settings.azure_openai_chat_deployment
         self.embed_deployment = settings.azure_openai_embed_deployment
 
         self._async_client = httpx.AsyncClient(timeout=None)
@@ -108,8 +108,10 @@ class AzureOpenAIClient:
         if tool_choice:
             if tool_choice == "auto":
                 payload["function_call"] = "auto"
-            else:
+            elif tool_choice != "none":
+                # For specific tool name
                 payload["function_call"] = {"name": tool_choice}
+            # If tool_choice is "none", don't add function_call to payload
 
         resp = httpx.post(
             self._chat_url(), headers=self._headers(), json=payload

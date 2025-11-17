@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     chroma_tenant: Optional[str] = Field(default=None, env="CHROMA_TENANT")
     chroma_database: Optional[str] = Field(default=None, env="CHROMA_DATABASE")
     chroma_server_url: Optional[str] = Field(default=None, env="CHROMA_SERVER_URL")
+    chroma_base_url: Optional[str] = Field(default=None, env="CHROMA_BASE_URL")
+    chroma_ssl: Optional[str] = Field(default=None, env="CHROMA_SSL")
 
     sql_server: Optional[str] = Field(default=None, env="SQL_SERVER")
     sql_database: Optional[str] = Field(default=None, env="SQL_DATABASE")
@@ -52,9 +54,26 @@ class Settings(BaseSettings):
     chunk_overlap: int = Field(default=40, env="CHUNK_OVERLAP")
     temperature: float = Field(default=0.4, env="CHAT_TEMPERATURE")
     
+    # Context & Language Enforcement
+    allowed_languages: str = Field(default="en", env="ALLOWED_LANGUAGES")  # Comma-separated
+    block_non_english: bool = Field(default=True, env="BLOCK_NON_ENGLISH")
+    block_off_topic: bool = Field(default=True, env="BLOCK_OFF_TOPIC")
+    guardrail_mode: str = Field(default="strict", env="GUARDRAIL_MODE")  # strict, moderate, permissive
+    
+    # Conversation Memory
+    max_conversation_history: int = Field(default=50, env="MAX_CONVERSATION_HISTORY")
+    max_context_for_llm: int = Field(default=10, env="MAX_CONTEXT_FOR_LLM")
+    session_expiry_hours: float = Field(default=3.0, env="SESSION_EXPIRY_HOURS")
+    
+    # Anti-Hallucination
+    min_search_confidence: float = Field(default=0.7, env="MIN_SEARCH_CONFIDENCE")
+    max_search_distance: float = Field(default=1.5, env="MAX_SEARCH_DISTANCE")
+    require_tool_results: bool = Field(default=True, env="REQUIRE_TOOL_RESULTS")
+    
     model_config = {
         "env_file": ".env",
         "case_sensitive": False,
+        "extra": "ignore",  # Ignore extra fields from .env
     }
     
     def validate_azure_credentials(self) -> bool:
