@@ -23,12 +23,14 @@ def initialize_client():
     cloud_db = os.getenv("CHROMA_DATABASE") or os.getenv("CHROMA_DB")
     server_url = os.getenv("CHROMA_SERVER_URL")
     
-    # Try cloud first to avoid SQLite issues in Azure App Service
+    # Force cloud mode first to avoid SQLite issues in Azure App Service
     if cloud_api_key and cloud_db:
         try:
+            # Import ChromaDB - for cloud mode this should work even with old SQLite
             import chromadb
             from chromadb import Settings
             
+            # ChromaDB 1.3.4 CloudClient API
             kwargs = {
                 "api_key": cloud_api_key,
                 "database": cloud_db,
@@ -44,11 +46,34 @@ def initialize_client():
             logger.info(
                 f"Using Chroma Cloud (tenant={cloud_tenant or 'default'}, db={cloud_db})"
             )
+            # Test the connection immediately
+            try:
+                collections = _client.list_collections()
+                logger.info(f"ChromaDB Cloud connected successfully, found {len(collections)} collections")
+            except Exception as test_e:
+                logger.warning(f"ChromaDB Cloud connection test failed: {test_e}")
+            
             return _client
+        except RuntimeError as e:
+            if "sqlite3" in str(e).lower():
+                logger.error(f"SQLite version issue even in cloud mode: {e}")
+                # This is a ChromaDB import issue, not a connection issue
+                raise RuntimeError(
+                    "ChromaDB library has SQLite dependency issue. "
+                    "Try upgrading ChromaDB version or use requirements with compatible versions."
+                )
+            else:
+                logger.error(f"Failed to connect to Chroma Cloud: {e}")
+                raise RuntimeError(
+                    f"ChromaDB Cloud connection failed: {e}. "
+                    "Ensure CHROMA_API_KEY, CHROMA_DATABASE, and CHROMA_TENANT are correctly set."
+                )
         except Exception as e:
             logger.error(f"Failed to connect to Chroma Cloud: {e}")
-            # Don't fall back to local if cloud credentials are provided
-            raise
+            raise RuntimeError(
+                f"ChromaDB Cloud connection failed: {e}. "
+                "Ensure CHROMA_API_KEY, CHROMA_DATABASE, and CHROMA_TENANT are correctly set."
+            )
     
     # Import chromadb here to delay the SQLite version check for non-cloud modes
     try:
@@ -87,10 +112,11 @@ def initialize_client():
         else:
             os.makedirs(PERSIST_DIR, exist_ok=True)
 
-            # Use new PersistentClient API (ChromaDB 0.4+)
-            from chromadb import PersistentClient
-
-            _client = PersistentClient(path=PERSIST_DIR)
+            # Use PersistentClient API (ChromaDB 0.4+)
+            _client = chromadb.PersistentClient(
+                path=PERSIST_DIR,
+                settings=Settings(anonymized_telemetry=False)
+            )
 
             _mode = "local"
             logger.info(f"Using local Chroma (PersistentClient) at {PERSIST_DIR}")
