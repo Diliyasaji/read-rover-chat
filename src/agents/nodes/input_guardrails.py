@@ -34,7 +34,7 @@ class InputGuardrailsNode(BaseNode):
 
         log.info(f"[InputGuardrails]  Passed moderation: {moderation_result['category']}")
 
-        intent_result = self._detect_intent_with_llm(state.user_message)
+        intent_result = self._detect_intent_with_llm(state.user_message, state.conversation_history)
 
         log.info(f"[InputGuardrails] Detected intent: {intent_result['intent']} (confidence: {intent_result['confidence']})")
 
@@ -165,10 +165,18 @@ Respond ONLY with valid JSON:
             log.exception("[InputGuardrails] Moderation check failed")
             return {"passed": True, "reason": f"Moderation error: {str(e)}", "category": "error"}
 
-    def _detect_intent_with_llm(self, query: str) -> dict:
+    def _detect_intent_with_llm(self, query: str, conversation_history: list = None) -> dict:
         try:
             valid_intents = [intent.value for intent in UserIntent]
             intents_str = "\n".join(f"- {intent}" for intent in valid_intents)
+            
+            context_info = ""
+            if conversation_history and len(conversation_history) > 0:
+                recent = conversation_history[-4:]
+                context_lines = [f"{msg.get('role', 'user').capitalize()}: {msg.get('content', '')}" for msg in recent]
+                context_info = f"\n\nConversation Context:\n" + "\n".join(context_lines) + f"\n\nCurrent User Message: {query}"
+            else:
+                context_info = f"User Message: {query}"
 
             system_prompt = f"""You are an intent classification expert for a library system.
 
@@ -177,16 +185,19 @@ Classify the user query into EXACTLY ONE of these intents:
 
 Guidelines:
 - GREETING: "hi", "hello", "hey", "how are you", "thanks", "goodbye", any conversational pleasantries
-- BOOK_RECOMMENDATION: "suggest books", "recommend something", "what should I read"
+- BOOK_RECOMMENDATION: "suggest books", "recommend something", "what should I read", OR responses to genre clarification like "fiction", "mystery"
 - BOOK_SEARCH: "find book about", "search for", specific title/author
 - BOOK_AVAILABILITY: "is X available", "do you have X"
 - COPY_COUNT: "how many copies", "number of copies"
 - DUE_DATE: "when is X due", "due date for"
 - DOCUMENTATION_QUERY: "how does system work", "admin flow", "user flow"
-- GENERAL_QUERY: Library-related but no specific action needed
+- GENERAL_QUERY: Library-related but no specific action needed, OR affirmative responses like "yes", "sure", "okay" in library context
 - OUT_OF_SCOPE: Clearly not library-related (weather, recipes, sports, general knowledge NOT about books/library)
 
-**IMPORTANT**: Conversational queries like "how are you", "what's up", "how's it going" are GREETING, not OUT_OF_SCOPE.
+**IMPORTANT**: 
+- If previous message asked for genre/category and user responds with a genre name → BOOK_RECOMMENDATION
+- If user says "yes", "show", "okay" after a recommendation or question → GENERAL_QUERY (continue conversation)
+- Conversational queries like "how are you", "what's up" are GREETING
 
 Respond ONLY with JSON:
 {{
@@ -196,7 +207,7 @@ Respond ONLY with JSON:
 
             messages = [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": query}
+                {"role": "user", "content": context_info}
             ]
 
             resp = self.llm.chat_completion(messages, temperature=0.0, max_tokens=50)

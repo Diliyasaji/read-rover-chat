@@ -49,8 +49,8 @@ def build_graph():
 
     workflow.add_conditional_edges(
         "router",
-        lambda state: "end" if getattr(state, "out_of_scope", False) else "clarifier",
-        {"end": END, "clarifier": "clarifier"}
+        lambda state: "synthesizer" if getattr(state, "out_of_scope", False) else "clarifier",
+        {"synthesizer": "synthesizer", "clarifier": "clarifier"}
     )
 
     workflow.add_conditional_edges(
