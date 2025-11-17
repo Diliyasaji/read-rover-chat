@@ -17,6 +17,7 @@ INTENT_DUE_DATE      = "DUE_DATE"
 INTENT_COPY_COUNT    = "COPY_COUNT"
 INTENT_DOCUMENTATION = "DOCUMENTATION_QUERY"
 INTENT_GENERAL       = "GENERAL_QUERY"
+INTENT_GREETING      = "GREETING"
 INTENT_OOS           = "OUT_OF_SCOPE"
 
 
@@ -132,6 +133,24 @@ class RouterNode(BaseNode):
         t_low = text.lower()
 
         log.info(f"[RouterNode] Processing: {text}")
+
+        # 0) **RESPECT INPUT GUARDRAILS INTENT**
+        # If Input Guardrails already detected GREETING or OUT_OF_SCOPE, don't override
+        if hasattr(state, 'detected_intent') and state.detected_intent:
+            existing_intent = state.detected_intent.value if hasattr(state.detected_intent, 'value') else state.detected_intent
+            if existing_intent in ["GREETING", "OUT_OF_SCOPE"]:
+                log.info(f"[RouterNode] Using Input Guardrails intent: {existing_intent}")
+                if existing_intent == "OUT_OF_SCOPE":
+                    return NodeOutput.parse_obj({
+                        "detected_intent": INTENT_OOS,
+                        "out_of_scope": True,
+                    })
+                else:  # GREETING
+                    return NodeOutput.parse_obj({
+                        "detected_intent": INTENT_GREETING,
+                        "out_of_scope": False,
+                        "answer": "Hello! How can I help you with our library today?"
+                    })
 
         # 1) ⛳ DOCUMENTATION / RAG
         if is_doc_query(text):
