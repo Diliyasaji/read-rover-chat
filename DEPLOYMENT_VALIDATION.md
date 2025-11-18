@@ -85,7 +85,9 @@ WEBSITES_PORT=8000
 ### Pipeline Fix Applied ✅
 - **Issue**: Azure App Service Settings task failed on startup command configuration
 - **Solution**: Replaced with Azure CLI task for reliable startup command setting
+- **Updated**: Startup command to use uvicorn: `python -m uvicorn main:app --host 0.0.0.0 --port 8000`
 - **Added**: Deployment verification step with health endpoint check
+- **Fixed**: Variable groups for both chromadb and azure-openai
 
 ### Next Steps
 1. Commit all changes to `dev` branch

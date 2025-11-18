@@ -4,7 +4,8 @@ trigger:
       - dev
 
 variables:
-  - group: chromadb
+  - group: chromadb                    # Contains: CHROMA_API_KEY, CHROMA_TENANT, CHROMA_DATABASE
+  - group: azure-openai               # Contains: AZURE_OPENAI_API_KEY, AZURE_OPENAI_ENDPOINT, etc.
   - name: pythonVersion
     value: '3.11'
   - name: artifactName
@@ -173,7 +174,7 @@ stages:
                 az webapp config set \
                   --resource-group "$(resourceGroup)" \
                   --name "$(appName)" \
-                  --startup-file "python main.py"
+                  --startup-file "python -m uvicorn main:app --host 0.0.0.0 --port 8000"
                 echo "Startup command configured successfully"
 
           - task: AzureCLI@2
