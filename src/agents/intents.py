@@ -37,9 +37,9 @@ INTENT_REQUIRED_FIELDS = {
     UserIntent.BOOK_SEARCH: ["title", "author", "description"],  # At least one required
     UserIntent.BOOK_AVAILABILITY: ["title"],
     UserIntent.COPY_COUNT: ["title"],
-    UserIntent.DUE_DATE: ["reader_id", "title"],  # At least one required
-    UserIntent.LOAN_HISTORY: ["reader_id"],
-    UserIntent.RENEW_BOOK: ["reader_id", "title"],
+    UserIntent.DUE_DATE: ["user_id", "title"],  # At least one required
+    UserIntent.LOAN_HISTORY: ["user_id"],
+    UserIntent.RENEW_BOOK: ["user_id", "title"],
     UserIntent.DOCUMENTATION_QUERY: ["description"],
     UserIntent.LIBRARY_POLICY: ["description"],
     UserIntent.SYSTEM_HELP: [],

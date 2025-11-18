@@ -77,26 +77,26 @@ class SQLQueryNode(BaseNode):
             }
 
         elif tool_name == "sql_get_due_date":
-            if state.reader_id and state.title:
-                result = self.sql_client.get_due_date_for_reader_title(state.reader_id, state.title)
+            if state.user_id and state.title:
+                result = self.sql_client.get_due_date_for_user_title(state.user_id, state.title)
             elif state.title:
                 result = self.sql_client.get_due_date_by_title(state.title)
-            elif state.reader_id:
-                result = self.sql_client.get_active_loans_for_reader(state.reader_id)
+            elif state.user_id:
+                result = self.sql_client.get_active_reservations_for_user(state.user_id)
             else:
-                return {"error": "Missing reader_id or title for due date query"}
+                return {"error": "Missing user_id or title for due date query"}
 
             return {
-                "reader_id": state.reader_id,
+                "user_id": state.user_id,
                 "title": state.title,
-                "loans": result if result else []
+                "reservations": result if result else []
             }
 
         elif tool_name == "sql_get_active_loans":
-            if not state.reader_id:
-                return {"error": "Missing reader_id for loan history"}
+            if not state.user_id:
+                return {"error": "Missing user_id for reservation history"}
 
-            loans = self.sql_client.get_active_loans_for_reader(state.reader_id)
+            loans = self.sql_client.get_active_reservations_for_user(state.user_id)
 
             return {
                 "reader_id": state.reader_id,

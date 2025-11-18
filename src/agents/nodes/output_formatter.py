@@ -24,7 +24,7 @@ class LoanInfo(BaseModel):
     loan_id: Optional[str] = None
     book_title: str
     due_date: str
-    reader_id: Optional[str] = None
+    user_id: Optional[str] = None
     status: str = "active"
 
 
@@ -118,7 +118,7 @@ Response MUST be valid JSON matching this schema:
       "loan_id": "string or null",
       "book_title": "string",
       "due_date": "string",
-      "reader_id": "string or null",
+      "user_id": "string or null",
       "status": "active|overdue|returned"
     }}
   ],
@@ -172,7 +172,8 @@ Respond with ONLY the JSON object (no markdown, no explanation)."""
                 formatted_results.append({
                     "document": r.get("document", "")[:200],
                     "metadata": r.get("metadata", {}),
-                    "confidence": r.get("confidence", 0.0)
+                    "confidence": r.get("confidence", 0.0),
+                    "image_url": r.get("image_url")
                 })
             context_parts.append(f"Vector Search Results: {json.dumps(formatted_results, indent=2)}")
 

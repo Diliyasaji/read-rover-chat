@@ -80,25 +80,25 @@ def tool_sql_get_copy_count(args: Dict[str, Any]) -> Dict[str, Any]:
 def tool_sql_get_due_date(args: Dict[str, Any]) -> Dict[str, Any]:
     """
     Due Date lookup
-    args → { "reader_id": str?, "title": str? }
+    args → { "user_id": str?, "title": str? }
     """
-    reader_id = args.get("reader_id")
+    user_id = args.get("user_id")
     title = args.get("title")
 
     try:
-        if reader_id and title:
-            rows = sql_client.get_due_date_for_reader_title(reader_id, title)
-            return {"reader_id": reader_id, "title": title, "due_date_rows": rows}
+        if user_id and title:
+            rows = sql_client.get_due_date_for_user_title(user_id, title)
+            return {"user_id": user_id, "title": title, "due_date_rows": rows}
 
         if title:
             rows = sql_client.get_due_date_by_title(title)
             return {"title": title, "due_date_rows": rows}
 
-        if reader_id:
-            loans = sql_client.get_active_loans_for_reader(reader_id)
-            return {"reader_id": reader_id, "loans": loans}
+        if user_id:
+            loans = sql_client.get_active_reservations_for_user(user_id)
+            return {"user_id": user_id, "reservations": loans}
 
-        return {"error": "reader_id_or_title_required"}
+        return {"error": "user_id_or_title_required"}
 
     except Exception as e:
         log.exception("tool_sql_get_due_date failed")
@@ -155,11 +155,11 @@ TOOLS: Dict[str, Dict[str, Any]] = {
 
     "sql_get_due_date": {
         "name": "sql_get_due_date",
-        "description": "Return due date info using reader_id or book title.",
+        "description": "Return due date info using user_id or book title.",
         "parameters": {
             "type": "object",
             "properties": {
-                "reader_id": {"type": "string"},
+                "user_id": {"type": "string"},
                 "title": {"type": "string"},
             },
             "required": []

@@ -7,7 +7,7 @@ log = get_logger(__name__)
 REQUIRED = {
     "BOOK_RECOMMENDATION": ["category?", "description?"],
     "BOOK_AVAILABILITY": ["title"],
-    "DUE_DATE": ["title?", "reader_id?"],
+    "DUE_DATE": ["title?", "user_id?"],
     "COPY_COUNT": ["title"]
 }
 

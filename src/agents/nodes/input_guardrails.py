@@ -265,7 +265,7 @@ Respond ONLY with JSON:
 
         reader_match = re.search(r'reader\s*id\s*(\d+)', query, flags=re.I)
         if reader_match:
-            entities["reader_id"] = reader_match.group(1)
+            entities["user_id"] = reader_match.group(1)
 
         book_match = re.search(r'book\s*id\s*(\d+)', query, flags=re.I)
         if book_match:

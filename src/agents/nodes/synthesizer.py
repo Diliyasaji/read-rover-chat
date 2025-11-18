@@ -44,8 +44,8 @@ class SynthesizerNode:
             ctx.append(f"title = {state.title}")
         if state.book_id:
             ctx.append(f"book_id = {state.book_id}")
-        if state.reader_id:
-            ctx.append(f"reader_id = {state.reader_id}")
+        if state.user_id:
+            ctx.append(f"user_id = {state.user_id}")
         if state.out_of_scope:
             ctx.append("out_of_scope = true")
         
@@ -150,7 +150,7 @@ class SynthesizerNode:
 
         title = args.get("title", "").strip()
         book_id = args.get("book_id")
-        reader_id = args.get("reader_id")
+        user_id = args.get("user_id")
         genre = args.get("genre", "").strip()
 
         if tool_name == "sql_get_availability":
@@ -166,12 +166,12 @@ class SynthesizerNode:
                 return "Please specify which book you'd like to know the copy count for."
 
         if tool_name == "sql_due_dates":
-            if book_id and reader_id:
-                return f"No loan record found for book ID {book_id} and reader ID {reader_id}. The book may not be currently borrowed."
-            elif reader_id:
-                return f"Reader ID {reader_id} has no books currently checked out."
+            if book_id and user_id:
+                return f"No reservation found for book ID {book_id} and user ID {user_id}. The book may not be currently reserved."
+            elif user_id:
+                return f"User ID {user_id} has no books currently reserved."
             else:
-                return "I need both the book ID and reader ID to check due dates. Could you provide those details?"
+                return "I need both the book ID and user ID to check due dates. Could you provide those details?"
 
         if tool_name == "vector_search":
             if genre:
