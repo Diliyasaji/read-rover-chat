@@ -4,7 +4,7 @@ trigger:
       - dev
 
 variables:
-  - group: chromadb                    # Contains: CHROMA_API_KEY, CHROMA_TENANT, CHROMA_DATABASE
+  - group: chromadb
   - name: pythonVersion
     value: '3.11'
   - name: artifactName
