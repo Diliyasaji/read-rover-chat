@@ -47,7 +47,7 @@ def _get_collection_id(name: str) -> str:
     try:
         url = f"{_get_base_url()}/collections"
         with httpx.Client(timeout=30.0) as client:
-            response = client.get(url, headers=_get_headers())
+            response = client.post(url, headers=_get_headers())
             response.raise_for_status()
             collections = response.json()
             
