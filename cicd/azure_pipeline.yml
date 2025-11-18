@@ -44,9 +44,17 @@ stages:
 
         echo "⬆ Installing dependencies..."
         python -m pip install --upgrade pip
-        python -m pip install -r requirements-deployment.txt -t packaged_app/
+        python -m pip install -r requirements-deployment.txt -t packaged_app/ --no-cache-dir
         
         echo "ℹ️ Using HTTP-only ChromaDB client (no SQLite dependencies)"
+        
+        # Clean up unnecessary files to reduce package size
+        echo "🧹 Cleaning up unnecessary files..."
+        find packaged_app/ -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+        find packaged_app/ -type d -name "*.dist-info" -exec rm -rf {} + 2>/dev/null || true
+        find packaged_app/ -type d -name "tests" -exec rm -rf {} + 2>/dev/null || true
+        find packaged_app/ -type f -name "*.pyc" -delete 2>/dev/null || true
+        find packaged_app/ -type f -name "*.pyo" -delete 2>/dev/null || true
 
         echo "📁 Copying app files..."
         cp main.py packaged_app/
@@ -56,8 +64,6 @@ stages:
 
         cp -R src packaged_app/src
         cp -R scripts packaged_app/scripts
-        cp -R tests packaged_app/tests || true
-        cp README.md packaged_app/ || true
 
         echo "Build completed."
       displayName: "Package App"
