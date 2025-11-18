@@ -44,7 +44,8 @@ stages:
         echo "⬆ Installing dependencies..."
         python -m pip install --upgrade pip
         python -m pip install -r requirements-deployment.txt -t packaged_app/
-        python -m pip install chromadb==0.4.24 -t packaged_app/
+        
+        echo "ℹ️ Using HTTP-only ChromaDB client (no SQLite dependencies)"
 
         echo "📁 Copying app files..."
         cp main.py packaged_app/

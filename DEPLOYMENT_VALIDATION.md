@@ -95,6 +95,17 @@ WEBSITES_PORT=8000
   - **Solution**: Implemented thread-based execution for async contexts in `vector_client_cloud.py`
   - **Result**: ChromaDB queries now work correctly in both sync and async contexts
 
+- **Issue 3**: SQLite version incompatibility in Azure App Service
+  - **Error**: `Your system has an unsupported version of sqlite3. Chroma requires sqlite3 >= 3.35.0`
+  - **Root Cause**: Azure App Service has older SQLite version, ChromaDB CloudClient still imports SQLite dependencies
+  - **Solution**: Replaced ChromaDB CloudClient with pure HTTP-only implementation
+  - **Result**: No SQLite dependencies, direct API calls to ChromaDB Cloud
+
+- **Issue 4**: Incorrect App Service URL in pipeline
+  - **Problem**: Pipeline showed generic azurewebsites.net URL instead of real deployment URL
+  - **Solution**: Added `appUrl` variable with actual URL: `app-readrover-chatbot-hsc7bqb5eka7audx.centralindia-01.azurewebsites.net`
+  - **Result**: Pipeline now displays correct URLs for easy access
+
 ### Query Validation ✅
 - ✅ "books like Fourth Wing" → Returns "When the Moon Hatched" recommendations
 - ✅ "dragon romance books" → Returns "Fourth Wing" and "When the Moon Hatched"  

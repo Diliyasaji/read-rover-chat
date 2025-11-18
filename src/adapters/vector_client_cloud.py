@@ -1,20 +1,22 @@
 """
-Cloud-only ChromaDB client to avoid SQLite dependencies in deployment.
-This version uses ChromaDB CloudClient for proper authentication.
+HTTP-only ChromaDB client to avoid SQLite dependencies in deployment.
+This version uses direct HTTP requests to ChromaDB Cloud API without importing chromadb package.
 """
 
 import os
 import logging
+import httpx
 from typing import List, Dict, Any, Optional
 
 logger = logging.getLogger(__name__)
 
 # -------------------------------------------------------------
-# CHROMA CLOUD CONFIGURATION
+# CHROMA CLOUD CONFIGURATION  
 # -------------------------------------------------------------
 CHROMA_API_KEY = os.getenv("CHROMA_API_KEY")
 CHROMA_TENANT = os.getenv("CHROMA_TENANT") 
 CHROMA_DATABASE = os.getenv("CHROMA_DATABASE")
+CHROMA_BASE_URL = "https://api.trychroma.com"
 
 if not CHROMA_API_KEY or not CHROMA_TENANT or not CHROMA_DATABASE:
     raise RuntimeError(
@@ -23,49 +25,72 @@ if not CHROMA_API_KEY or not CHROMA_TENANT or not CHROMA_DATABASE:
     )
 
 # -------------------------------------------------------------
-# CHROMADB CLOUD CLIENT
+# HTTP CLIENT HELPERS
 # -------------------------------------------------------------
-def _get_client():
-    """Get ChromaDB CloudClient instance"""
-    try:
-        import chromadb
-        client = chromadb.CloudClient(
-            api_key=CHROMA_API_KEY,
-            tenant=CHROMA_TENANT,
-            database=CHROMA_DATABASE
-        )
-        return client
-    except ImportError:
-        raise RuntimeError("chromadb package not installed. Run: pip install chromadb")
-    except Exception as e:
-        logger.error(f"Failed to create ChromaDB client: {e}")
-        raise
+def _get_headers():
+    """Get headers for ChromaDB Cloud API"""
+    return {
+        "Authorization": f"Bearer {CHROMA_API_KEY}",
+        "Content-Type": "application/json",
+        "Accept": "application/json"
+    }
+
+def _get_base_url():
+    """Get base URL for ChromaDB Cloud API"""
+    return f"{CHROMA_BASE_URL}/api/v2/tenants/{CHROMA_TENANT}/databases/{CHROMA_DATABASE}"
 
 # -------------------------------------------------------------
 # COLLECTION OPERATIONS
 # -------------------------------------------------------------
-def get_collection(name: str):
-    """Get or create collection"""
+def _get_collection_id(name: str) -> str:
+    """Get collection ID by name"""
     try:
-        client = _get_client()
-        collection = client.get_or_create_collection(name=name)
-        return collection
+        url = f"{_get_base_url()}/collections"
+        with httpx.Client(timeout=30.0) as client:
+            response = client.get(url, headers=_get_headers())
+            response.raise_for_status()
+            collections = response.json()
+            
+            for col in collections:
+                if col.get("name") == name:
+                    return col["id"]
+            
+            # Collection not found, try to create it
+            payload = {
+                "name": name,
+                "metadata": {"source": "readrover"}
+            }
+            response = client.post(url, json=payload, headers=_get_headers())
+            response.raise_for_status()
+            return response.json()["id"]
+            
     except Exception as e:
         logger.error(f"Failed to get collection '{name}': {e}")
         raise
+
+def get_collection(name: str):
+    """Get collection (returns collection ID for compatibility)"""
+    return _get_collection_id(name)
 
 # -------------------------------------------------------------
 # QUERY OPERATION
 # -------------------------------------------------------------
 def query(collection_name: str, embedding: List[float], n_results: int = 3) -> Dict[str, Any]:
-    """Query collection using ChromaDB CloudClient"""
+    """Query collection via HTTP API"""
     try:
-        collection = get_collection(collection_name)
-        results = collection.query(
-            query_embeddings=[embedding],
-            n_results=n_results
-        )
-        return results
+        collection_id = _get_collection_id(collection_name)
+        url = f"{_get_base_url()}/collections/{collection_id}/query"
+        
+        payload = {
+            "query_embeddings": [embedding],
+            "n_results": n_results
+        }
+        
+        with httpx.Client(timeout=30.0) as client:
+            response = client.post(url, json=payload, headers=_get_headers())
+            response.raise_for_status()
+            return response.json()
+            
     except Exception as e:
         logger.error(f"Query failed on collection '{collection_name}': {e}")
         raise
@@ -75,16 +100,23 @@ def query(collection_name: str, embedding: List[float], n_results: int = 3) -> D
 # -------------------------------------------------------------
 def upsert(collection_name: str, ids: List[str], embeddings: List[List[float]], 
           documents: List[str], metadatas: Optional[List[Dict]] = None) -> Dict[str, Any]:
-    """Upsert documents using ChromaDB CloudClient"""
+    """Upsert documents via HTTP API"""
     try:
-        collection = get_collection(collection_name)
-        collection.upsert(
-            ids=ids,
-            embeddings=embeddings,
-            documents=documents,
-            metadatas=metadatas or [{} for _ in ids]
-        )
-        return {"status": "ok", "count": len(ids)}
+        collection_id = _get_collection_id(collection_name)
+        url = f"{_get_base_url()}/collections/{collection_id}/upsert"
+        
+        payload = {
+            "ids": ids,
+            "embeddings": embeddings,
+            "documents": documents,
+            "metadatas": metadatas or [{} for _ in ids]
+        }
+        
+        with httpx.Client(timeout=30.0) as client:
+            response = client.post(url, json=payload, headers=_get_headers())
+            response.raise_for_status()
+            return {"status": "ok", "count": len(ids)}
+            
     except Exception as e:
         logger.error(f"Upsert failed for '{collection_name}': {e}")
         raise
@@ -93,14 +125,20 @@ def upsert(collection_name: str, ids: List[str], embeddings: List[List[float]],
 # HEALTH CHECK
 # -------------------------------------------------------------
 def health_check() -> Dict[str, Any]:
-    """Health check using ChromaDB CloudClient"""
+    """Health check via HTTP API"""
     try:
-        client = _get_client()
-        collections = client.list_collections()
-        return {
-            "status": "healthy",
-            "collections": [c.name for c in collections]
-        }
+        url = f"{_get_base_url()}/collections"
+        
+        with httpx.Client(timeout=30.0) as client:
+            response = client.get(url, headers=_get_headers())
+            response.raise_for_status()
+            collections = response.json()
+            
+            return {
+                "status": "healthy",
+                "collections": [c.get("name", "unknown") for c in collections]
+            }
+            
     except Exception as e:
         logger.error(f"Health check failed: {e}")
         return {"status": "unhealthy", "error": str(e)}
