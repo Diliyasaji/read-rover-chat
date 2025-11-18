@@ -1,15 +1,8 @@
-<<<<<<< HEAD
-import os, sys, math
-
-sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
-
-=======
 import os
 import sys
 import math
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
->>>>>>> d417ace10c31f474d0208a5b66a0ed4742635fc9
 from src.adapters.vector_client import get_collection
 from src.adapters.azure_openai import embed_texts
 from src.adapters.sql_client import SQLClient

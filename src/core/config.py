@@ -1,3 +1,4 @@
+"""Configuration management for ReadRover Chat Service."""
 from typing import Optional
 from pydantic import Field
 from dotenv import load_dotenv

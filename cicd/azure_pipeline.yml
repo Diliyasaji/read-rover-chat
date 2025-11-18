@@ -2,17 +2,22 @@ trigger:
   branches:
     include:
       - dev
+      - ChromaDB
+
+
 
 variables:
   - group: chromadb
   - name: pythonVersion
     value: '3.11'
   - name: artifactName
-    value: 'chatbot-drop'
+    value: 'readrover-chatbot-drop'
   - name: azureServiceConnection
     value: 'readRoverChatBot'
   - name: appName
     value: 'app-readrover-chatbot'
+  - name: appUrl
+    value: 'app-readrover-chatbot-hsc7bqb5eka7audx.centralindia-01.azurewebsites.net'
   - name: resourceGroup
     value: 'BookReservationAi_rg'
 
@@ -26,6 +31,7 @@ stages:
       vmImage: "ubuntu-latest"
 
     steps:
+
     - task: UsePythonVersion@0
       inputs:
         versionSpec: "$(pythonVersion)"
@@ -34,36 +40,38 @@ stages:
 
     - script: |
         set -e
+        rm -rf packaged_app && mkdir packaged_app
 
-        echo "Cleaning previous package directory..."
-        rm -rf packaged_app
-        mkdir  packaged_app
-
-        echo "⬆Installing dependencies"
+        echo "⬆ Installing dependencies..."
         python -m pip install --upgrade pip
-        python -m pip install -r requirements-deployment.txt -t packaged_app/
+        python -m pip install -r requirements-deployment.txt -t packaged_app/ --no-cache-dir
+        
+        echo "ℹ️ Using HTTP-only ChromaDB client (no SQLite dependencies)"
+        
+        # Clean up unnecessary files to reduce package size
+        echo "🧹 Cleaning up unnecessary files..."
+        find packaged_app/ -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+        find packaged_app/ -type d -name "*.dist-info" -exec rm -rf {} + 2>/dev/null || true
+        find packaged_app/ -type d -name "tests" -exec rm -rf {} + 2>/dev/null || true
+        find packaged_app/ -type f -name "*.pyc" -delete 2>/dev/null || true
+        find packaged_app/ -type f -name "*.pyo" -delete 2>/dev/null || true
 
-        echo "Copying application files..."
+        echo "📁 Copying app files..."
         cp main.py packaged_app/
         cp app.py packaged_app/
-        cp requirements.txt packaged_app/
+        cp requirements-deployment.txt packaged_app/
         cp websocket_test.html packaged_app/ || true
 
-        echo "Copying project folders.."
         cp -R src packaged_app/src
         cp -R scripts packaged_app/scripts
-        cp -R tests packaged_app/tests || true
-        cp README.md packaged_app/ || true
 
-        echo "Build packaging completed."
-
-      displayName: "Package Application & Dependencies"
-
+        echo "Build completed."
+      displayName: "Package App"
 
     - task: ArchiveFiles@2
       displayName: "Create Deployment ZIP"
       inputs:
-        rootFolderOrFile: "packaged_app/"
+        rootFolderOrFile: packaged_app/
         includeRootFolder: false
         archiveType: zip
         archiveFile: "$(Build.ArtifactStagingDirectory)/$(artifactName).zip"
@@ -77,11 +85,11 @@ stages:
   dependsOn: Build
 
   jobs:
+
   - deployment: DeployWeb
     environment: "production"
     pool:
       vmImage: ubuntu-latest
-
     strategy:
       runOnce:
         deploy:
@@ -91,7 +99,7 @@ stages:
             artifact: $(artifactName)
 
           - task: AzureWebApp@1
-            displayName: "Deploy ZIP to Azure App Service"
+            displayName: "Deploy ZIP"
             inputs:
               azureSubscription: "$(azureServiceConnection)"
               appType: "webAppLinux"
@@ -99,15 +107,61 @@ stages:
               package: "$(Pipeline.Workspace)/$(artifactName)/$(artifactName).zip"
 
           - task: AzureAppServiceSettings@1
-            displayName: "Set Startup Command"
+            displayName: "Configure App Settings"
             inputs:
               azureSubscription: "$(azureServiceConnection)"
               appName: "$(appName)"
               appSettings: |
                 [
-                  {
-                    "name": "STARTUP_COMMAND",
-                    "value": "python -m uvicorn main:app --host 0.0.0.0 --port 8000",
-                    "slotSetting": false
-                  }
+                  {"name": "DEPLOYMENT_MODE", "value": "true"},
+                  {"name": "AZURE_OPENAI_API_KEY", "value": "$(AZURE_OPENAI_API_KEY)"},
+                  {"name": "AZURE_OPENAI_ENDPOINT", "value": "$(AZURE_OPENAI_ENDPOINT)"},
+                  {"name": "AZURE_OPENAI_EMBED_DEPLOYMENT", "value": "$(AZURE_OPENAI_EMBED_DEPLOYMENT)"},
+                  {"name": "AZURE_OPENAI_CHAT_DEPLOYMENT", "value": "$(AZURE_OPENAI_CHAT_DEPLOYMENT)"},
+                  {"name": "CHROMA_API_KEY", "value": "$(CHROMA_API_KEY)"},
+                  {"name": "CHROMA_TENANT", "value": "$(CHROMA_TENANT)"},
+                  {"name": "CHROMA_DATABASE", "value": "$(CHROMA_DATABASE)"},
+                  {"name": "PYTHONPATH", "value": "/home/site/wwwroot"},
+                  {"name": "WEBSITES_PORT", "value": "8000"}
                 ]
+
+          - task: AzureCLI@2
+            displayName: "Set Startup Command"
+            inputs:
+              azureSubscription: "$(azureServiceConnection)"
+              scriptType: bash
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                echo "Setting startup command for $(appName)..."
+                az webapp config set \
+                 --resource-group "$(resourceGroup)" \
+                 --name "$(appName)" \
+                 --startup-command "python -m uvicorn main:app --host 0.0.0.0 --port 8000"
+                echo "Startup command configured successfully"
+
+          - task: AzureCLI@2
+            displayName: "Deployment Complete - App URL"
+            inputs:
+              azureSubscription: "$(azureServiceConnection)"
+              scriptType: bash
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                echo "ReadRover Chat Service is now live at:"
+                echo "https://$(appUrl)"
+                echo ""
+                echo "API Endpoints:"
+                echo "   • Health Check: https://$(appUrl)/api/v1/health"
+                echo "   • API Docs: https://$(appUrl)/docs"
+                echo "   • WebSocket Test: https://$(appUrl)/test"
+                echo ""
+                echo "WebSocket Endpoint:"
+                echo "   • wss://$(appUrl)/v1/chat/ws"
+                echo ""
+                
+                # Wait a moment for the app to start
+                echo "Waiting for application to start..."
+                sleep 30
+                
+                # Test the health endpoint
+                echo "Testing health endpoint..."
+                curl -f "https://$(appUrl)/api/v1/health" && echo "Health check passed!" || echo "Health check failed - app may still be starting" 

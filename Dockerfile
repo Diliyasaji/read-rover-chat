@@ -17,9 +17,15 @@ RUN curl https://packages.microsoft.com/keys/microsoft.asc | apt-key add - \
     && ACCEPT_EULA=Y apt-get install -y msodbcsql17 \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python packages
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Copy requirements and install Python dependencies
+COPY requirements-deployment.txt .
+RUN pip install --no-cache-dir -r requirements-deployment.txt
+
+# Install minimal ChromaDB for HTTP client only
+RUN pip install --no-cache-dir chromadb==0.4.24
+
+# Set environment for cloud-only mode
+ENV DEPLOYMENT_MODE=true
 
 COPY . .
 

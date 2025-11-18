@@ -1,138 +1,115 @@
 import os
 import logging
-from typing import List, Dict, Any, Optional
+import chromadb
+from chromadb.config import Settings
 
-from dotenv import load_dotenv
-
-load_dotenv()
 logger = logging.getLogger(__name__)
 
-PERSIST_DIR = os.path.abspath(os.getenv("CHROMA_PERSIST_DIR", "./chroma"))
+# -------------------------------------------------------------
+# LOAD CHROMA CLOUD ENV VARIABLES
+# -------------------------------------------------------------
+CHROMA_API_KEY = os.getenv("CHROMA_API_KEY")
+CHROMA_TENANT = os.getenv("CHROMA_TENANT")
+CHROMA_DATABASE = os.getenv("CHROMA_DATABASE")
 
-_client: Optional[object] = None
-_mode: str = "unknown"
+if not CHROMA_API_KEY or not CHROMA_TENANT or not CHROMA_DATABASE:
+    raise RuntimeError(
+        "Missing Chroma credentials. "
+        "Set CHROMA_API_KEY, CHROMA_TENANT, CHROMA_DATABASE in environment."
+    )
 
+# -------------------------------------------------------------
+# CREATE CLOUD CLIENT ONCE (RECOMMENDED BY CHROMA)
+# -------------------------------------------------------------
+try:
+    client = chromadb.CloudClient(
+        api_key=CHROMA_API_KEY,
+        tenant=CHROMA_TENANT,
+        database=CHROMA_DATABASE,
+        settings=Settings(anonymized_telemetry=False)
+    )
+    logger.info("Chroma Cloud client initialized.")
+except Exception as e:
+    raise RuntimeError(f"Failed to initialize Chroma client: {e}")
 
-def _init_client():
-    global _client, _mode
-    
-    # Import chromadb here to delay the SQLite version check
+# -------------------------------------------------------------
+# GET OR CREATE COLLECTION
+# -------------------------------------------------------------
+def get_collection(name: str):
+    """Retrieve or create a collection in Chroma Cloud."""
     try:
-        import chromadb
-        from chromadb import Settings
-    except RuntimeError as e:
-        if "sqlite3" in str(e).lower():
-            logger.warning(
-                f"SQLite version issue detected: {e}. "
-                "Attempting to use DuckDB backend instead..."
-            )
-            # Continue to try DuckDB fallback below
-        else:
-            raise
-
-    cloud_api_key = os.getenv("CHROMA_API_KEY")
-    cloud_tenant = os.getenv("CHROMA_TENANT")
-    cloud_db = os.getenv("CHROMA_DATABASE")
-    server_url = os.getenv("CHROMA_SERVER_URL")
-
-    try:
-        if cloud_api_key and cloud_db:
-            import chromadb
-            from chromadb import Settings
-            
-            kwargs = {
-                "api_key": cloud_api_key,
-                "database": cloud_db,
-            }
-            if cloud_tenant:
-                kwargs["tenant"] = cloud_tenant
-
-            _client = chromadb.CloudClient(
-                api_key=cloud_api_key,
-                database=cloud_db,
-                tenant=cloud_tenant,
-                settings=Settings(anonymized_telemetry=False),
-            )
-            _mode = "cloud"
-            logger.info(f"Using Chroma Cloud (db={cloud_db})")
-        elif server_url:
-            import chromadb
-            from chromadb import Settings
-            from urllib.parse import urlparse
-            parsed = urlparse(server_url)
-            _client = chromadb.HttpClient(
-                host=parsed.hostname,
-                port=parsed.port or 8000,
-                ssl=(parsed.scheme == "https"),
-                settings=Settings(anonymized_telemetry=False),
-            )
-            _mode = "server"
-            logger.info(f"Using Chroma Server at {server_url}")
-        else:
-            os.makedirs(PERSIST_DIR, exist_ok=True)
-            _client = chromadb.PersistentClient(
-                path=PERSIST_DIR,
-                settings=Settings(anonymized_telemetry=False, allow_reset=True),
-            )
-            _mode = "local"
-            logger.info(f"Using local Chroma (PersistentClient) at {PERSIST_DIR}")
-
-        return _client
+        col = client.get_or_create_collection(
+            name=name,
+            metadata={"source": "readrover"}
+        )
+        return col
     except Exception as e:
-        logger.exception(f"Failed to initialize chroma client: {e}")
+        logger.error(f"Error getting collection '{name}': {e}")
         raise
 
-
-def get_client():
-    return _init_client()
-
-
-def get_collection(name: str = "readrover-knowledge", metadata: Optional[Dict[str, Any]] = None):
-    client = get_client()
-    meta = {"description": "ReadRover vector collection"}
-    if metadata:
-        meta.update(metadata)
-    return client.get_or_create_collection(name=name, metadata=meta)
-
-
-def query_collection_by_embedding(collection_name: str, embedding: List[float], top_k: int = 5) -> Dict[str, Any]:
-    """
-    Query collection by embedding. Returns dict with 'documents', 'metadatas', 'distances'.
-    """
+# -------------------------------------------------------------
+# UPSERT
+# -------------------------------------------------------------
+def upsert(collection_name: str, ids, embeddings, documents, metadatas=None):
+    """Insert/update vectors in Chroma Cloud."""
     try:
         col = get_collection(collection_name)
-        res = col.query(query_embeddings=[embedding], n_results=top_k)
+        col.upsert(
+            ids=ids,
+            embeddings=embeddings,
+            documents=documents,
+            metadatas=metadatas or [{} for _ in ids]
+        )
+        return {"status": "ok", "count": len(ids)}
+    except Exception as e:
+        logger.error(f"Upsert failed for '{collection_name}': {e}")
+        raise
+
+# -------------------------------------------------------------
+# QUERY
+# -------------------------------------------------------------
+def query(collection_name: str, embedding, n_results=3):
+    """Perform vector similarity search in Chroma Cloud."""
+    try:
+        col = get_collection(collection_name)
+        results = col.query(
+            query_embeddings=[embedding],
+            n_results=n_results
+        )
+        return results
+    except Exception as e:
+        logger.error(f"Query failed on collection '{collection_name}': {e}")
+        raise
+
+# -------------------------------------------------------------
+def query_collection_by_text(collection_name: str, text: str, embed_fn, top_k=5):
+    """Query collection using text (generates embedding internally)."""
+    try:
+        # Generate embedding for the text
+        embedding = embed_fn([text])[0]  # embed_fn returns list, take first
+        
+        # Perform vector search
+        col = get_collection(collection_name)
+        results = col.query(
+            query_embeddings=[embedding],
+            n_results=top_k
+        )
+        return results
+    except Exception as e:
+        logger.error(f"Text query failed on collection '{collection_name}': {e}")
+        raise
+
+# -------------------------------------------------------------
+# HEALTH CHECK
+# -------------------------------------------------------------
+def health_check():
+    """Verify Chroma Cloud connection."""
+    try:
+        collections = client.list_collections()
         return {
-            "documents": res.get("documents", [[]])[0],
-            "metadatas": res.get("metadatas", [[]])[0],
-            "distances": res.get("distances", [[]])[0],
+            "status": "healthy",
+            "collections": [c.name for c in collections]
         }
     except Exception as e:
-        logger.exception("Chroma query failed")
-        return {"error": str(e), "documents": [], "metadatas": [], "distances": []}
-
-
-def query_collection_by_text(collection_name: str, text: str, embed_fn, top_k: int = 5) -> Dict[str, Any]:
-    """
-    Convenience: embed text using embed_fn(texts)->List[vector], then query.
-    embed_fn must accept a list of strings and return list of vectors.
-    """
-    try:
-        emb = embed_fn([text])[0]
-        return query_collection_by_embedding(collection_name, emb, top_k=top_k)
-    except Exception as e:
-        logger.exception("Embedding + Chroma query failed")
-        return {"error": str(e), "documents": [], "metadatas": [], "distances": []}
-
-def health_check():
-    """
-    Simple health check for ChromaDB.
-    Returns {"status": "healthy"} if collection listing works,
-    otherwise {"status": "unhealthy", "error": "..."}.
-    """
-    try:
-        client = get_client()
-        _ = client.list_collections()
-        return {"status": "healthy", "mode": _mode}
-    except Exception as e:
+        logger.error("Health check failed:", e)
         return {"status": "unhealthy", "error": str(e)}

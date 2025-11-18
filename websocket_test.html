@@ -60,6 +60,87 @@
 <script>
     let ws = null;
     let currentResponseId = null;
+        function connect() {
+            const wsUrl = 
+                (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+                ? `ws://${window.location.hostname}:8000/v1/chat/ws`
+                : `wss://${window.location.hostname}/v1/chat/ws`;
+            console.log(`Connecting to WebSocket at ${wsUrl}`);
+            
+            ws = new WebSocket(wsUrl);
+            
+            ws.onopen = function(event) {
+                updateStatus('Connected');
+                addMessage('System', 'Connected to ReadRover Chat Service', 'system');
+            };
+            
+            ws.onmessage = function(event) {
+                const data = JSON.parse(event.data);
+                
+                switch(data.type) {
+                    case 'session_started':
+                        updateStatus(`Connected (Session: ${data.session_id.substring(0,8)}...)`);
+                        break;
+                    
+                    case 'welcome':
+                        addMessage('Assistant', data.content, 'assistant');
+                        break;
+                        
+                    case 'message_received':
+                        if (data.role === 'user') {
+                            addMessage('System', `Processing: "${data.content}"`, 'system');
+                            currentResponse = '';
+                            // Create unique ID for this response
+                            messageCounter++;
+                        }
+                        break;
+                        
+                    case 'message':
+                        if (data.role === 'assistant') {
+                            const uniqueId = `response-${messageCounter}`;
+                            const existingMsg = document.getElementById(uniqueId);
+                            
+                            if (data.streaming) {
+                                // Streaming chunk
+                                if (!existingMsg) {
+                                    addMessage('Assistant', data.content, 'assistant', uniqueId);
+                                } else {
+                                    updateCurrentResponse(data.content, messageCounter);
+                                }
+                                currentResponse = data.content;
+                            } else if (data.complete) {
+                                // Final message - ensure it's displayed and show completion info
+                                if (!existingMsg) {
+                                    addMessage('Assistant', data.content, 'assistant', uniqueId);
+                                } else {
+                                    updateCurrentResponse(data.content, messageCounter);
+                                }
+                                
+                                // Show completion info
+                                if (data.metadata && data.metadata.message_count) {
+                                    addMessage('System', `Response complete (${data.metadata.message_count} messages in session)`, 'system');
+                                }
+                                currentResponse = '';
+                            }
+                        }
+                        break;
+                        
+                    case 'error':
+                        addMessage('Error', data.message, 'error');
+                        break;
+                }
+            };
+            
+            ws.onclose = function(event) {
+                updateStatus('Disconnected');
+                addMessage('System', 'Disconnected from server', 'system');
+            };
+            
+            ws.onerror = function(error) {
+                updateStatus('Error');
+                addMessage('Error', 'WebSocket error occurred', 'error');
+            };
+        }
 
     function connect() {
         ws = new WebSocket("ws://localhost:8000/v1/chat/ws");
@@ -100,21 +181,15 @@
                 
                 const msgId = `msg-${Date.now()}`;
                 
-                // Build complete response with books if available
-                let fullAnswer = data.answer;
+                // Use formatted response if available, otherwise use raw answer
+                let fullAnswer = "";
                 
-                // Check if formatted_response exists and has books
-                if (data.formatted_response && data.formatted_response.books && data.formatted_response.books.length > 0) {
-                    fullAnswer += "\n\n";
-                    data.formatted_response.books.forEach((book, index) => {
-                        fullAnswer += `${index + 1}. **${book.title}**`;
-                        if (book.author) fullAnswer += ` by ${book.author}`;
-                        fullAnswer += "\n";
-                        if (book.description) fullAnswer += `   ${book.description}\n`;
-                        if (book.category) fullAnswer += `   Category: ${book.category}\n`;
-                        if (book.image_url) fullAnswer += `   ![Book Cover](${book.image_url})\n`;
-                        fullAnswer += "\n";
-                    });
+                if (data.formatted_response && data.formatted_response.answer) {
+                    // Use the formatted answer (already contains proper formatting)
+                    fullAnswer = data.formatted_response.answer;
+                } else {
+                    // Fallback to raw answer if no formatted response
+                    fullAnswer = data.answer;
                 }
                 
                 addMessage("Assistant", fullAnswer, "assistant", msgId);

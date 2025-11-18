@@ -31,6 +31,7 @@ class ClarifierNode(BaseNode):
             })
 
         missing_fields = self._check_missing_fields(state)
+        state.missing_fields = missing_fields
 
         if missing_fields:
             rephrase_result = self._rephrase_for_missing_fields(

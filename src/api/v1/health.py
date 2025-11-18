@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from datetime import datetime
 from src.adapters.vector_client import health_check
 from src.adapters.azure_openai import AzureOpenAIClient
+from src.adapters.vector_client_deployment import health_check
 from src.core.models import SystemStatus
 from src.core.config import settings
 from src.core.logger import get_logger
@@ -13,19 +14,25 @@ router = APIRouter()
 
 @router.get("/health", response_model=SystemStatus)
 async def get_health():
-    """
-    Full system health check:
-    - Chroma vector DB
-    - Azure OpenAI (embedding test)
-    - Service metadata
-    """
-
-    chroma = health_check()
-
+    """Comprehensive health check endpoint."""
+    logger.debug("Health check requested")
+    
+    # Check ChromaDB
+    chroma_health = health_check()
+    
+    # Check Azure OpenAI (basic connectivity and embedding dimensions)
+    azure_status = {"status": "unknown"}
     try:
-        client = AzureOpenAIClient()
-        client.embed_texts(["health check"])
-        azure = {"status": "healthy"}
+        from src.adapters.azure_openai import embed_texts, _EMBED_MODEL, _initialize_client
+        # Initialize client to get model info
+        _initialize_client()
+        # Simple embedding test to verify connectivity and get dimensions
+        test_embedding = embed_texts(["health check"])
+        azure_status = {
+            "status": "healthy",
+            "embedding_model": _EMBED_MODEL,
+            "embedding_dimensions": len(test_embedding[0]) if test_embedding else 0
+        }
     except Exception as e:
         logger.exception("Azure OpenAI health check failed")
         azure = {"status": "unhealthy", "error": str(e)}

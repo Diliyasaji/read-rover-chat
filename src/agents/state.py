@@ -38,6 +38,7 @@ class ChatState(BaseModel):
 
     needs_clarification: bool = False
     clarify_prompts: List[str] = Field(default_factory=list)
+    missing_fields: List[str] = Field(default_factory=list)
     rephrased_query: Optional[str] = None
     clarification_count: int = 0
 

@@ -1,3 +1,11 @@
+import sys
+import os
+
+from dotenv import load_dotenv
+load_dotenv()
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
 from src.api.v1.chat_route import router as chat_router

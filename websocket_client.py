@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Simple WebSocket client for testing the ReadRover Chat Service
 """
@@ -28,36 +27,31 @@ async def chat_client():
             print("Type your questions (or 'quit' to exit):")
 
             while True:
-                query = input("\n💬 You: ").strip()
-
-                if query.lower() in ["quit", "exit", "q"]:
-                    print("👋 Exiting client...")
+                query = input("\nYou: ").strip()
+                
+                if query.lower() in ['quit', 'exit', 'q']:
                     break
 
                 if not query:
                     continue
-
-                # Send the query
+                
                 await websocket.send(json.dumps({"query": query}))
-
-                # Receive acknowledgment
-                msg = await websocket.recv()
-                data = json.loads(msg)
-                if data['type'] == 'query_received':
-                    print("🤖 Assistant: ", end="", flush=True)
-
-                # Receive response
-                msg = await websocket.recv()
-                data = json.loads(msg)
-
-                if data["type"] == "response":
-                    print(data["answer"])
-                    if data.get("detected_intent"):
-                        print(f"   (Intent: {data['detected_intent']})")
-
-                elif data["type"] == "error":
-                    print(f"\n❌ Error: {data['message']}")
-
+                print("Assistant: ", end="", flush=True)
+                
+                full_response = ""
+                async for message in websocket:
+                    data = json.loads(message)
+                    
+                    if data["type"] == "chunk":
+                        print(data["content"], end="", flush=True)
+                        full_response = data["full_response"]
+                    elif data["type"] == "complete":
+                        print("\n")
+                        break
+                    elif data["type"] == "error":
+                        print(f"\nError: {data['message']}")
+                        break
+                        
     except websockets.exceptions.ConnectionClosed:
         print("\n❌ Connection closed by server")
     except Exception as e:
