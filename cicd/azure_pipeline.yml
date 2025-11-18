@@ -3,6 +3,8 @@ trigger:
     include:
       - dev
 
+
+
 variables:
   - group: chromadb
   - name: pythonVersion
@@ -132,6 +134,7 @@ stages:
             inputs:
               azureSubscription: "$(azureServiceConnection)"
               scriptType: bash
+              scriptLocation: 'inlineScript'
               inlineScript: |
                 APP_URL="https://$(appName).azurewebsites.net"
                 echo "Testing health endpoint..."
