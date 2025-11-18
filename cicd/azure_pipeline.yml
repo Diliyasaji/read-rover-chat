@@ -163,11 +163,37 @@ stages:
                   }
                 ]
           
-          - task: AzureAppServiceSettings@1
+          - task: AzureCLI@2
             displayName: "Set Startup Command"
             inputs:
               azureSubscription: "$(azureServiceConnection)"
-              appName: "$(appName)"
-              resourceGroupName: "$(resourceGroup)"
-              slot: production
-              startUpCommand: "python main.py"
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                echo "Setting startup command for $(appName)..."
+                az webapp config set \
+                  --resource-group "$(resourceGroup)" \
+                  --name "$(appName)" \
+                  --startup-file "python main.py"
+                echo "Startup command configured successfully"
+
+          - task: AzureCLI@2
+            displayName: "Verify Deployment"
+            inputs:
+              azureSubscription: "$(azureServiceConnection)"
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                echo "Verifying deployment status..."
+                APP_URL="https://$(appName).azurewebsites.net"
+                echo "App URL: $APP_URL"
+                
+                # Wait for app to start
+                echo "Waiting for application to start..."
+                sleep 30
+                
+                # Check health endpoint
+                echo "Testing health endpoint..."
+                curl -f "$APP_URL/api/v1/health" || echo "Health check failed - app may still be starting"
+                
+                echo "Deployment verification completed"

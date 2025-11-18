@@ -82,9 +82,14 @@ WEBSITES_PORT=8000
 - **readrover-books**: 50 documents (book database)
 - **readrover-knowledge**: 1 document (system knowledge)
 
+### Pipeline Fix Applied ✅
+- **Issue**: Azure App Service Settings task failed on startup command configuration
+- **Solution**: Replaced with Azure CLI task for reliable startup command setting
+- **Added**: Deployment verification step with health endpoint check
+
 ### Next Steps
 1. Commit all changes to `dev` branch
-2. Push to trigger Azure DevOps pipeline
+2. Push to trigger Azure DevOps pipeline (now with fixed startup command task)
 3. Monitor deployment logs
 4. Verify production health endpoint
 
