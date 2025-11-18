@@ -46,8 +46,11 @@ def _get_collection_id(name: str) -> str:
     """Get collection ID by name"""
     try:
         url = f"{_get_base_url()}/collections"
+        headers = _get_headers()
+        
         with httpx.Client(timeout=30.0) as client:
-            response = client.post(url, headers=_get_headers())
+            # POST with no body to list collections (ChromaDB Cloud API v2)
+            response = client.post(url, headers=headers)
             response.raise_for_status()
             collections = response.json()
             
@@ -60,7 +63,7 @@ def _get_collection_id(name: str) -> str:
                 "name": name,
                 "metadata": {"source": "readrover"}
             }
-            response = client.post(url, json=payload, headers=_get_headers())
+            response = client.post(url, json=payload, headers=headers)
             response.raise_for_status()
             return response.json()["id"]
             
