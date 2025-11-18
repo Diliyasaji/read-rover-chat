@@ -41,7 +41,7 @@ stages:
 
         echo "⬆Installing dependencies"
         python -m pip install --upgrade pip
-        python -m pip install -r requirements.txt -t packaged_app/
+        python -m pip install -r requirements-deployment.txt -t packaged_app/
 
         echo "Copying application files..."
         cp main.py packaged_app/
