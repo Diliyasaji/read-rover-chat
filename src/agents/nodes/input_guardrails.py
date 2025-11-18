@@ -133,7 +133,17 @@ Respond ONLY with valid JSON:
             resp = self.llm.chat_completion(messages, temperature=0.0, max_tokens=150)
 
             if resp.get("type") == "message":
-                result = json.loads(resp.get("message", "{}"))
+                message_content = resp.get("message", "").strip()
+                if not message_content:
+                    log.warning("[InputGuardrails] Moderation returned empty response, defaulting to safe")
+                    return {"passed": True, "reason": "Empty moderation response", "category": "safe"}
+                
+                try:
+                    result = json.loads(message_content)
+                except json.JSONDecodeError as e:
+                    log.warning(f"[InputGuardrails] Moderation JSON parse error: {e}, defaulting to safe")
+                    return {"passed": True, "reason": f"JSON parse error: {str(e)}", "category": "safe"}
+                
                 category = result.get("category", "safe").lower()
                 passed = result.get("passed", True)
                 reason = result.get("reason", "No reason")
@@ -185,19 +195,20 @@ Classify the user query into EXACTLY ONE of these intents:
 
 Guidelines:
 - GREETING: "hi", "hello", "hey", "how are you", "thanks", "goodbye", any conversational pleasantries
-- BOOK_RECOMMENDATION: "suggest books", "recommend something", "what should I read", OR responses to genre clarification like "fiction", "mystery"
+- BOOK_RECOMMENDATION: "suggest books", "recommend something", "what should I read", "I need books", OR responses to genre clarification like "fiction", "mystery". IGNORE typos - "boook", "boks", "bok" are all book-related.
 - BOOK_SEARCH: "find book about", "search for", specific title/author
 - BOOK_AVAILABILITY: "is X available", "do you have X"
 - COPY_COUNT: "how many copies", "number of copies"
 - DUE_DATE: "when is X due", "due date for"
 - DOCUMENTATION_QUERY: "how does system work", "admin flow", "user flow"
-- GENERAL_QUERY: Library-related but no specific action needed, OR affirmative responses like "yes", "sure", "okay" in library context
+- GENERAL_QUERY: Library-related but no specific action needed, OR affirmative responses like "yes", "sure", "okay", "show" in library context
 - OUT_OF_SCOPE: Clearly not library-related (weather, recipes, sports, general knowledge NOT about books/library)
 
 **IMPORTANT**: 
 - If previous message asked for genre/category and user responds with a genre name → BOOK_RECOMMENDATION
 - If user says "yes", "show", "okay" after a recommendation or question → GENERAL_QUERY (continue conversation)
 - Conversational queries like "how are you", "what's up" are GREETING
+- Typos in book-related words should be recognized - focus on intent, not spelling
 
 Respond ONLY with JSON:
 {{

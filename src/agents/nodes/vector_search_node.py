@@ -15,8 +15,8 @@ class VectorSearchNode(BaseNode):
         super().__init__(name)
         self.llm = AzureOpenAIClient()
 
-        self.min_confidence_score = 0.7
-        self.max_distance = 1.5
+        self.min_confidence_score = 0.0
+        self.max_distance = 3.0
         self.top_k = 5
 
     def process(self, state: ChatState) -> NodeOutput:
@@ -136,14 +136,18 @@ class VectorSearchNode(BaseNode):
     def _filter_hallucinations(self, results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         filtered = []
         seen_documents = set()
+        
+        log.info(f"[VectorSearch] Filtering {len(results)} raw results")
 
-        for result in results:
+        for i, result in enumerate(results):
+            log.debug(f"[VectorSearch] Result {i}: distance={result.get('distance', 0):.2f}, confidence={result.get('confidence', 0):.2f}")
+            
             if result["distance"] > self.max_distance:
-                log.debug(f"[VectorSearch] Filtered: distance {result['distance']:.2f} > {self.max_distance}")
+                log.info(f"[VectorSearch] Filtered result {i}: distance {result['distance']:.2f} > {self.max_distance}")
                 continue
 
             if result["confidence"] < self.min_confidence_score:
-                log.debug(f"[VectorSearch] Filtered: confidence {result['confidence']:.2f} < {self.min_confidence_score}")
+                log.info(f"[VectorSearch] Filtered result {i}: confidence {result['confidence']:.2f} < {self.min_confidence_score}")
                 continue
 
             doc_hash = hash(result["document"][:100])
@@ -155,12 +159,14 @@ class VectorSearchNode(BaseNode):
             if result["collection"] == "readrover-books":
                 metadata = result["metadata"]
                 if not metadata.get("title") or not metadata.get("book_id"):
-                    log.debug("[VectorSearch] Filtered: incomplete book metadata")
+                    log.info(f"[VectorSearch] Filtered result {i}: incomplete metadata (title={metadata.get('title')}, book_id={metadata.get('book_id')})")
                     continue
 
             filtered.append(result)
 
         filtered.sort(key=lambda x: x["confidence"], reverse=True)
+        
+        log.info(f"[VectorSearch] Kept {len(filtered)} results after filtering")
 
         return filtered[:self.top_k]
 

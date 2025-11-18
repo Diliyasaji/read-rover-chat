@@ -64,6 +64,7 @@ class OutputFormatterNode(BaseNode):
                 formatted = FormattedResponse(**response_data)
 
                 log.info(f"[OutputFormatter]  Valid response generated on attempt {attempt}")
+                log.info(f"[OutputFormatter] Formatted response:\n{json.dumps(formatted.dict(), indent=2)}")
 
                 return NodeOutput.parse_obj({
                     "formatted_response": formatted.dict(),
@@ -131,6 +132,7 @@ Guidelines:
 - Use null for missing optional fields
 - Ensure all JSON is properly escaped
 - Be concise but complete
+- DO NOT use emojis in the answer
 
 Respond with ONLY the JSON object (no markdown, no explanation)."""
 

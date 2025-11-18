@@ -100,7 +100,17 @@ Is this response valid for the detected intent?"""
             resp = self.llm.chat_completion(messages, temperature=0.0, max_tokens=200)
 
             if resp.get("type") == "message":
-                result = json.loads(resp.get("message", "{}"))
+                message_content = resp.get("message", "").strip()
+                if not message_content:
+                    log.warning("[OutputGuardrails] Validation returned empty response, defaulting to valid")
+                    return {"valid": True, "reason": "Empty validation response"}
+                
+                try:
+                    result = json.loads(message_content)
+                except json.JSONDecodeError as e:
+                    log.warning(f"[OutputGuardrails] Validation JSON parse error: {e}, defaulting to valid")
+                    return {"valid": True, "reason": f"Validation error: {str(e)}"}
+                
                 valid = result.get("valid", True)
                 reason = result.get("reason", "Validation passed")
                 issues = result.get("issues", [])

@@ -21,9 +21,11 @@ SYSTEM_PROMPT = (
 
     "RULES:\n"
     "- If the Router marked the query as OUT-OF-SCOPE, return a final answer explaining scope.\n"
+    "- If Vector search results or SQL query results are already provided in context, DO NOT call tools. Generate final answer directly using the provided data.\n"
     "- DO NOT call the same tool twice.\n"
     "- If a tool returns empty, zero, or error → stop and produce final answer.\n"
     "- JSON ONLY. No plain text.\n"
+    "- DO NOT include emojis in responses.\n"
 )
 
 
@@ -46,13 +48,48 @@ class SynthesizerNode:
             ctx.append(f"reader_id = {state.reader_id}")
         if state.out_of_scope:
             ctx.append("out_of_scope = true")
-
+        
         extracted = "\n".join(ctx) or "none"
 
         messages = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "system", "content": f"Extracted context:\n{extracted}"},
         ]
+        
+        log.info(f"[Synthesizer] Has vector_search_results attr: {hasattr(state, 'vector_search_results')}")
+        log.info(f"[Synthesizer] vector_search_results value: {state.vector_search_results if hasattr(state, 'vector_search_results') else 'N/A'}")
+        
+        if hasattr(state, 'vector_search_results') and state.vector_search_results:
+            books_data = []
+            for result in state.vector_search_results[:5]:
+                metadata = result.get("metadata", {})
+                books_data.append({
+                    "title": metadata.get("title", "Unknown"),
+                    "author": metadata.get("author", "Unknown"),
+                    "category": metadata.get("category", "Unknown"),
+                    "description": result.get("document", "")[:200],
+                    "book_id": metadata.get("book_id", ""),
+                    "confidence": result.get("confidence", 0.0)
+                })
+            
+            log.info(f"[Synthesizer] Formatted {len(books_data)} books for LLM context")
+            
+            messages.append({
+                "role": "system",
+                "content": (
+                    f"IMPORTANT: Vector search has already retrieved {len(books_data)} books from the database.\n"
+                    f"DO NOT call any tools. Generate your final answer NOW using these books:\n\n"
+                    f"{json.dumps(books_data, indent=2)}\n\n"
+                    f"Format your response as:\n"
+                    f'{{\"action\": \"answer\", \"content\": \"Here are some fiction books you might enjoy:\\n\\n1. [Title] by [Author]\\n   [Description]\\n\\n2. ...\", \"sources\": []}}'
+                )
+            })
+        
+        if hasattr(state, 'sql_query_results') and state.sql_query_results:
+            messages.append({
+                "role": "system",
+                "content": f"SQL query results:\n{json.dumps(state.sql_query_results, indent=2)}"
+            })
 
         if state.conversation_history:
             recent_history = state.conversation_history[-10:]
@@ -176,13 +213,14 @@ Your task:
 2. Redirect them to library-related topics you CAN help with
 3. Be friendly and encouraging
 4. Keep it brief (2-3 sentences max)
+5. DO NOT use emojis
 
 Examples:
 - For non-English: "I can only communicate in English. Please ask me about library books or services in English!"
 - For off-topic: "I'm here to help with library books and services. What can I assist you with regarding our collection?"
 - For greetings misclassified: Just respond naturally
 
-Respond naturally without mentioning technical terms like 'out of scope' or 'guardrails'."""
+Respond naturally without mentioning technical terms like 'out of scope' or 'guardrails'. DO NOT include emojis in your response."""
 
             messages = [
                 {"role": "system", "content": system_msg},
@@ -221,14 +259,17 @@ Respond naturally without mentioning technical terms like 'out of scope' or 'gua
 
         if resp.get("type") == "message":
             raw = resp.get("message", "")
+            log.info(f"[Synthesizer] LLM raw response:\n{json.dumps(raw, indent=2)}")
             try:
                 js = self._parse_json(raw)
+                log.info(f"[Synthesizer] Parsed JSON:\n{json.dumps(js, indent=2)}")
             except:
                 state.answer = raw
                 return state
 
             if js.get("action") == "answer":
                 state.answer = js.get("content", "")
+                log.info(f"[Synthesizer] Final answer:\n{state.answer}")
                 return state
 
             if js.get("action") != "call_tool":

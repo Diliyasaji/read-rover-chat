@@ -116,18 +116,34 @@ class RouterNode(BaseNode):
 
         if hasattr(state, 'detected_intent') and state.detected_intent:
             existing_intent = state.detected_intent.value if hasattr(state.detected_intent, 'value') else state.detected_intent
-            if existing_intent in ["GREETING", "OUT_OF_SCOPE"]:
-                log.info(f"[RouterNode] Using Input Guardrails intent: {existing_intent}")
-                if existing_intent == "OUT_OF_SCOPE":
-                    return NodeOutput.parse_obj({
-                        "detected_intent": INTENT_OOS,
-                        "out_of_scope": True,
-                    })
-                else:
-                    return NodeOutput.parse_obj({
-                        "detected_intent": INTENT_GREETING,
-                        "out_of_scope": False
-                    })
+            log.info(f"[RouterNode] Input Guardrails provided intent: {existing_intent}")
+            
+            title = extract_title(text)
+            book_id = extract_book_id(text)
+            reader_id = extract_reader_id(text)
+            
+            if existing_intent == "OUT_OF_SCOPE":
+                log.info("[RouterNode] Honoring OUT_OF_SCOPE from Input Guardrails")
+                return NodeOutput.parse_obj({
+                    "detected_intent": INTENT_OOS,
+                    "out_of_scope": True,
+                })
+            elif existing_intent == "GREETING":
+                log.info("[RouterNode] Honoring GREETING from Input Guardrails")
+                return NodeOutput.parse_obj({
+                    "detected_intent": INTENT_GREETING,
+                    "out_of_scope": False
+                })
+            else:
+                log.info(f"[RouterNode] Honoring {existing_intent} from Input Guardrails")
+                return NodeOutput.parse_obj({
+                    "detected_intent": existing_intent,
+                    "title": title,
+                    "book_id": book_id,
+                    "reader_id": reader_id,
+                    "description": None if title else text,
+                    "out_of_scope": False,
+                })
 
         if is_doc_query(text):
             return NodeOutput.parse_obj({

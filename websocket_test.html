@@ -99,7 +99,24 @@
                 if (progressMsg) progressMsg.remove();
                 
                 const msgId = `msg-${Date.now()}`;
-                addMessage("Assistant", data.answer, "assistant", msgId);
+                
+                // Build complete response with books if available
+                let fullAnswer = data.answer;
+                
+                // Check if formatted_response exists and has books
+                if (data.formatted_response && data.formatted_response.books && data.formatted_response.books.length > 0) {
+                    fullAnswer += "\n\n";
+                    data.formatted_response.books.forEach((book, index) => {
+                        fullAnswer += `${index + 1}. **${book.title}**`;
+                        if (book.author) fullAnswer += ` by ${book.author}`;
+                        fullAnswer += "\n";
+                        if (book.description) fullAnswer += `   ${book.description}\n`;
+                        if (book.category) fullAnswer += `   Category: ${book.category}\n`;
+                        fullAnswer += "\n";
+                    });
+                }
+                
+                addMessage("Assistant", fullAnswer, "assistant", msgId);
                 addFeedbackButtons(msgId);
                 
                 if (data.detected_intent) {
