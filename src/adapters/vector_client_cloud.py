@@ -31,6 +31,7 @@ def _get_headers():
     """Get headers for ChromaDB Cloud API"""
     return {
         "Authorization": f"Bearer {CHROMA_API_KEY}",
+        "X-Chroma-Token": CHROMA_API_KEY,  # ChromaDB Cloud requires both headers
         "Content-Type": "application/json",
         "Accept": "application/json"
     }
@@ -49,8 +50,8 @@ def _get_collection_id(name: str) -> str:
         headers = _get_headers()
         
         with httpx.Client(timeout=30.0) as client:
-            # POST with no body to list collections (ChromaDB Cloud API v2)
-            response = client.post(url, headers=headers)
+            # Use GET to list collections
+            response = client.get(url, headers=headers)
             response.raise_for_status()
             collections = response.json()
             
