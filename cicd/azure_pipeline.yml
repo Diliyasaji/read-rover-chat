@@ -4,8 +4,7 @@ trigger:
       - dev
 
 variables:
-  - group: chromadb                    # Contains: CHROMA_API_KEY, CHROMA_TENANT, CHROMA_DATABASE
-  - group: azure-openai               # Contains: AZURE_OPENAI_API_KEY, AZURE_OPENAI_ENDPOINT, etc.
+  - group: chromadb
   - name: pythonVersion
     value: '3.11'
   - name: artifactName
