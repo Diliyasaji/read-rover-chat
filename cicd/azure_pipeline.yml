@@ -128,15 +128,3 @@ stages:
                  --name "$(appName)" \
                  --startup-command "python -m uvicorn main:app --host 0.0.0.0 --port 8000"
                 echo "Starup command configured successfully" 
-
-          - task: AzureCLI@2
-            displayName: "Verify Deployment"
-            inputs:
-              azureSubscription: "$(azureServiceConnection)"
-              scriptType: bash
-              scriptLocation: 'inlineScript'
-              inlineScript: |
-                APP_URL="https://$(appName).azurewebsites.net"
-                echo "Testing health endpoint..."
-                sleep 30
-                curl -f "$APP_URL/v1/health" || echo "Health check failed."
