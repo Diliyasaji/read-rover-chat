@@ -4,11 +4,12 @@ trigger:
       - dev
 
 variables:
-  - group: chromadb
+  - group: chromadb                    # Contains: CHROMA_API_KEY, CHROMA_TENANT, CHROMA_DATABASE
+  - group: azure-openai               # Contains: AZURE_OPENAI_API_KEY, AZURE_OPENAI_ENDPOINT, etc.
   - name: pythonVersion
     value: '3.11'
   - name: artifactName
-    value: 'chatbot-drop'
+    value: 'readrover-chatbot-drop'
   - name: azureServiceConnection
     value: 'readRoverChatBot'
   - name: appName
@@ -41,12 +42,15 @@ stages:
 
         echo "⬆Installing dependencies"
         python -m pip install --upgrade pip
-        python -m pip install -r requirements.txt -t packaged_app/
+        python -m pip install -r requirements-deployment.txt -t packaged_app/
+        
+        echo "Installing ChromaDB for cloud deployment..."
+        python -m pip install chromadb==0.4.24 -t packaged_app/
 
         echo "Copying application files..."
         cp main.py packaged_app/
         cp app.py packaged_app/
-        cp requirements.txt packaged_app/
+        cp requirements-deployment.txt packaged_app/
         cp websocket_test.html packaged_app/ || true
 
         echo "Copying project folders.."
@@ -56,6 +60,13 @@ stages:
         cp README.md packaged_app/ || true
 
         echo "Build packaging completed."
+        
+        echo "Validating package structure..."
+        ls -la packaged_app/
+        echo "Checking main files exist..."
+        test -f packaged_app/main.py && echo "✅ main.py found" || echo "❌ main.py missing"
+        test -f packaged_app/app.py && echo "✅ app.py found" || echo "❌ app.py missing"
+        test -d packaged_app/src && echo "✅ src/ directory found" || echo "❌ src/ directory missing"
 
       displayName: "Package Application & Dependencies"
 
@@ -99,15 +110,64 @@ stages:
               package: "$(Pipeline.Workspace)/$(artifactName)/$(artifactName).zip"
 
           - task: AzureAppServiceSettings@1
-            displayName: "Set Startup Command"
+            displayName: "Configure App Settings"
             inputs:
               azureSubscription: "$(azureServiceConnection)"
               appName: "$(appName)"
               appSettings: |
                 [
                   {
-                    "name": "STARTUP_COMMAND",
-                    "value": "python -m uvicorn main:app --host 0.0.0.0 --port 8000",
+                    "name": "DEPLOYMENT_MODE",
+                    "value": "true",
+                    "slotSetting": false
+                  },
+                  {
+                    "name": "AZURE_OPENAI_API_KEY",
+                    "value": "$(AZURE_OPENAI_API_KEY)",
+                    "slotSetting": false
+                  },
+                  {
+                    "name": "AZURE_OPENAI_ENDPOINT", 
+                    "value": "$(AZURE_OPENAI_ENDPOINT)",
+                    "slotSetting": false
+                  },
+                  {
+                    "name": "AZURE_OPENAI_EMBED_DEPLOYMENT",
+                    "value": "$(AZURE_OPENAI_EMBED_DEPLOYMENT)",
+                    "slotSetting": false
+                  },
+                  {
+                    "name": "AZURE_OPENAI_CHAT_DEPLOYMENT",
+                    "value": "$(AZURE_OPENAI_CHAT_DEPLOYMENT)",
+                    "slotSetting": false
+                  },
+                  {
+                    "name": "CHROMA_API_KEY",
+                    "value": "$(CHROMA_API_KEY)",
+                    "slotSetting": false
+                  },
+                  {
+                    "name": "CHROMA_TENANT",
+                    "value": "$(CHROMA_TENANT)",
+                    "slotSetting": false
+                  },
+                  {
+                    "name": "CHROMA_DATABASE",
+                    "value": "$(CHROMA_DATABASE)",
+                    "slotSetting": false
+                  },
+                  {
+                    "name": "WEBSITES_PORT",
+                    "value": "8000",
                     "slotSetting": false
                   }
                 ]
+          
+          - task: AzureAppServiceSettings@1
+            displayName: "Set Startup Command"
+            inputs:
+              azureSubscription: "$(azureServiceConnection)"
+              appName: "$(appName)"
+              resourceGroupName: "$(resourceGroup)"
+              slot: production
+              startUpCommand: "python main.py"

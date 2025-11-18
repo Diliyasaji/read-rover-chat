@@ -1,6 +1,6 @@
 """Health check API routes."""
 from fastapi import APIRouter
-from src.adapters.vector_client import health_check
+from src.adapters.vector_client_deployment import health_check
 from src.core.models import SystemStatus
 from src.core.config import settings
 from src.core.logger import get_logger

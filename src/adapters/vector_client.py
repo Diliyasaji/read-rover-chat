@@ -1,113 +1,97 @@
 import os
 import logging
-from urllib.parse import urlparse
+import chromadb
+from chromadb.config import Settings
 
 logger = logging.getLogger(__name__)
 
-_client = None
-_mode = "unknown"
+# -------------------------------------------------------------
+# LOAD CHROMA CLOUD ENV VARIABLES
+# -------------------------------------------------------------
+CHROMA_API_KEY = os.getenv("CHROMA_API_KEY")
+CHROMA_TENANT = os.getenv("CHROMA_TENANT")
+CHROMA_DATABASE = os.getenv("CHROMA_DATABASE")
 
-def initialize_client():
-    global _client, _mode
-
-    cloud_api_key = os.getenv("CHROMA_API_KEY")
-    cloud_db = os.getenv("CHROMA_DATABASE")
-    cloud_tenant = os.getenv("CHROMA_TENANT")
-
-    # --- ALWAYS USE CHROMA CLOUD CLIENT ---
-    if cloud_api_key and cloud_db:
-        try:
-            import chromadb
-
-            # Use CloudClient for ChromaDB 1.3.4
-            _client = chromadb.CloudClient(
-                api_key=cloud_api_key,
-                database=cloud_db,
-                tenant=cloud_tenant
-            )
-            _mode = "cloud"
-
-            logger.info(f"Using ChromaDB Cloud (db={cloud_db}, tenant={cloud_tenant})")
-
-            try:
-                cols = _client.list_collections()
-                logger.info(f"Connected to cloud. Found {len(cols)} collections.")
-            except Exception as e:
-                logger.warning(f"Cloud connection test failed: {e}")
-
-            return _client
-
-        except Exception as e:
-            logger.exception(f"Failed to initialize ChromaDB Cloud: {e}")
-            raise
-
-    # If no cloud vars → FAIL. Never use SQLite on Azure!
+if not CHROMA_API_KEY or not CHROMA_TENANT or not CHROMA_DATABASE:
     raise RuntimeError(
-        "CHROMA_API_KEY and CHROMA_DATABASE not set. "
-        "Local Chroma is disabled because SQLite is incompatible on Azure App Service."
+        "Missing Chroma credentials. "
+        "Set CHROMA_API_KEY, CHROMA_TENANT, CHROMA_DATABASE in environment."
     )
 
-
-def get_client():
-    global _client
-    if _client is None:
-        _client = initialize_client()
-    return _client
-
-
-def get_collection(name: str, reset: bool = False, metadata=None):
-    client = get_client()
-
-    if reset:
-        try:
-            client.delete_collection(name)
-            logger.info(f"Deleted collection: {name}")
-        except:
-            pass
-
-    meta = metadata or {}
-    return client.get_or_create_collection(
-        name=name,
-        metadata=meta,
+# -------------------------------------------------------------
+# CREATE CLOUD CLIENT ONCE (RECOMMENDED BY CHROMA)
+# -------------------------------------------------------------
+try:
+    client = chromadb.CloudClient(
+        api_key=CHROMA_API_KEY,
+        tenant=CHROMA_TENANT,
+        database=CHROMA_DATABASE,
+        settings=Settings(anonymized_telemetry=False)
     )
+    logger.info("Chroma Cloud client initialized.")
+except Exception as e:
+    raise RuntimeError(f"Failed to initialize Chroma client: {e}")
 
-
-def health_check():
-    """Check the health of the ChromaDB connection"""
+# -------------------------------------------------------------
+# GET OR CREATE COLLECTION
+# -------------------------------------------------------------
+def get_collection(name: str):
+    """Retrieve or create a collection in Chroma Cloud."""
     try:
-        client = get_client()
+        col = client.get_or_create_collection(
+            name=name,
+            metadata={"source": "readrover"}
+        )
+        return col
+    except Exception as e:
+        logger.error(f"Error getting collection '{name}': {e}")
+        raise
+
+# -------------------------------------------------------------
+# UPSERT
+# -------------------------------------------------------------
+def upsert(collection_name: str, ids, embeddings, documents, metadatas=None):
+    """Insert/update vectors in Chroma Cloud."""
+    try:
+        col = get_collection(collection_name)
+        col.upsert(
+            ids=ids,
+            embeddings=embeddings,
+            documents=documents,
+            metadatas=metadatas or [{} for _ in ids]
+        )
+        return {"status": "ok", "count": len(ids)}
+    except Exception as e:
+        logger.error(f"Upsert failed for '{collection_name}': {e}")
+        raise
+
+# -------------------------------------------------------------
+# QUERY
+# -------------------------------------------------------------
+def query(collection_name: str, embedding, n_results=3):
+    """Perform vector similarity search in Chroma Cloud."""
+    try:
+        col = get_collection(collection_name)
+        results = col.query(
+            query_embeddings=[embedding],
+            n_results=n_results
+        )
+        return results
+    except Exception as e:
+        logger.error(f"Query failed on collection '{collection_name}': {e}")
+        raise
+
+# -------------------------------------------------------------
+# HEALTH CHECK
+# -------------------------------------------------------------
+def health_check():
+    """Verify Chroma Cloud connection."""
+    try:
         collections = client.list_collections()
-        
-        collection_details = []
-        for collection in collections:
-            try:
-                count = collection.count()
-                metadata = collection.metadata
-                collection_details.append({
-                    "name": collection.name,
-                    "count": count,
-                    "metadata": metadata
-                })
-            except Exception as e:
-                logger.warning(f"Failed to get details for collection {collection.name}: {e}")
-                collection_details.append({
-                    "name": collection.name,
-                    "count": "error",
-                    "metadata": None
-                })
-        
         return {
             "status": "healthy",
-            "mode": _mode,
-            "persist_dir": None,  # Not applicable for REST API mode
-            "collections": [col.name for col in collections],
-            "collection_details": collection_details
+            "collections": [c.name for c in collections]
         }
-        
     except Exception as e:
-        logger.error(f"ChromaDB health check failed: {e}")
-        return {
-            "status": "unhealthy",
-            "mode": _mode,
-            "error": str(e)
-        }
+        logger.error("Health check failed:", e)
+        return {"status": "unhealthy", "error": str(e)}

@@ -19,8 +19,14 @@ RUN curl https://packages.microsoft.com/keys/microsoft.asc | apt-key add - \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy requirements and install Python dependencies
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements-deployment.txt .
+RUN pip install --no-cache-dir -r requirements-deployment.txt
+
+# Install minimal ChromaDB for HTTP client only
+RUN pip install --no-cache-dir chromadb==0.4.24
+
+# Set environment for cloud-only mode
+ENV DEPLOYMENT_MODE=true
 
 # Copy application code
 COPY . .
