@@ -118,11 +118,14 @@ stages:
             inputs:
               azureSubscription: "$(azureServiceConnection)"
               scriptType: bash
+              scriptLocation: 'inlineScript'
               inlineScript: |
+                echo "Setting startup command for $(appName)..."
                 az webapp config set \
-                --resource-group "$(resourceGroup)" \
-                --name "$(appName)" \
-                --startup-command "python -m uvicorn main:app --host 0.0.0.0 --port 8000"
+                 --resource-group "$(resourceGroup)" \
+                 --name "$(appName)" \
+                 --startup-command "python -m uvicorn main:app --host 0.0.0.0 --port 8000"
+                echo "Starup command configured successfully" 
 
           - task: AzureCLI@2
             displayName: "Verify Deployment"
