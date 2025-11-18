@@ -40,7 +40,7 @@ class AzureOpenAIClient:
         self.chat_deployment = deployment or settings.azure_openai_chat_deployment
         self.embed_deployment = settings.azure_openai_embed_deployment
 
-        self._async_client = httpx.AsyncClient(timeout=None)
+        self._async_client = httpx.AsyncClient(timeout=60.0)
 
     def _headers(self):
         return {
@@ -114,7 +114,7 @@ class AzureOpenAIClient:
             # If tool_choice is "none", don't add function_call to payload
 
         resp = httpx.post(
-            self._chat_url(), headers=self._headers(), json=payload
+            self._chat_url(), headers=self._headers(), json=payload, timeout=30.0
         )
         resp.raise_for_status()
         data = resp.json()
@@ -319,8 +319,8 @@ Now evaluate this query: "{query}"
             messages=[
                 {"role": "system", "content": guardrail_prompt}
             ],
-            temperature=0.1,
-            max_tokens=150
+            temperature=0.0,
+            max_tokens=30
         )
         
         result_text = response.choices[0].message.content.strip()

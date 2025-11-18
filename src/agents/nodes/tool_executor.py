@@ -50,10 +50,13 @@ class ToolExecutorNode(BaseNode):
                 selected_tools.append("sql_get_availability")
 
         elif intent == UserIntent.COPY_COUNT:
+            log.info(f"[ToolExecutor] COPY_COUNT - title: '{state.title}', rephrased_query: '{state.rephrased_query}'")
             if state.title:
                 selected_tools.append("sql_get_copy_count")
+                log.info(f"[ToolExecutor] Using SQL tool for title: {state.title}")
             else:
                 selected_tools.append("vector_search")
+                log.info("[ToolExecutor] No title found, using vector search")
 
         elif intent == UserIntent.DUE_DATE:
             selected_tools.append("sql_get_due_date")
@@ -70,7 +73,13 @@ class ToolExecutorNode(BaseNode):
             selected_tools.append("vector_search")
 
         elif intent == UserIntent.GENERAL_QUERY:
-            selected_tools.append("vector_search")
+            # Check if this is a conversation history query
+            query_lower = state.user_message.lower() if state.user_message else ""
+            if any(phrase in query_lower for phrase in ["what did i", "what was", "earlier", "before", "previous", "last time", "my question"]):
+                # No tools needed - use conversation history directly
+                selected_tools = []
+            else:
+                selected_tools.append("vector_search")
 
         seen = set()
         unique_tools = []

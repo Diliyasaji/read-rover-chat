@@ -140,7 +140,7 @@ async def websocket_chat(websocket: WebSocket):
         "message": "Chat session started with ReadRover!"
     }))
     
-    welcome_message = "Hello! I'm ReadRover, your library assistant. How can I help you today?"
+    welcome_message = "Hello! I'm Lexi, your library assistant. How can I help you today?"
     await websocket.send_text(json.dumps({
         "type": "welcome",
         "content": welcome_message,

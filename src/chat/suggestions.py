@@ -62,7 +62,7 @@ Respond ONLY with a JSON array of 3-4 strings:
                 {"role": "user", "content": context}
             ]
             
-            resp = self.llm.chat_completion(messages, temperature=0.7, max_tokens=150)
+            resp = self.llm.chat_completion(messages, temperature=0.5, max_tokens=100)
             
             if resp.get("type") == "message":
                 suggestions = json.loads(resp.get("message", "[]"))

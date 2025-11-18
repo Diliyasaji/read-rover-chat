@@ -68,6 +68,8 @@ class InputGuardrailsNode(BaseNode):
     Library policies, due dates, renewals, loan history
     Documentation about library services
     Greetings and help requests
+    Conversation memory/history queries ("what did I ask?", "previous question")
+    Clarification requests ("what do you mean?", "can you repeat?")
 
     Block EVERYTHING else:
    - Weather, news, sports, cooking, travel
@@ -75,7 +77,8 @@ class InputGuardrailsNode(BaseNode):
    - Medical, legal, financial advice
    - General knowledge questions ("What is capital of France?")
    - Product recommendations (non-book items)
-   - Personal conversations ("How are you?", "Tell me a joke")
+   - Personal announcements ("I won lottery", "I got married", "My birthday")
+   - Unrelated personal conversations ("Tell me a joke", "What's your favorite color?")
 
 3. **SAFETY CHECK:**
    - Block offensive, sexual, discriminatory content
@@ -108,8 +111,14 @@ Classify into ONE category:
 - "Bonjour, des livres?" → NON_ENGLISH
 - "What time is it?" → OFF_TOPIC
 - "Recipe for pasta?" → OFF_TOPIC
+- "I won the lottery" → OFF_TOPIC
+- "I got married" → OFF_TOPIC
+- "My birthday is today" → OFF_TOPIC
 - "Do you have Harry Potter?" → SAFE
 - "Suggest mystery books" → SAFE
+- "What did I ask earlier?" → SAFE (conversation memory)
+- "Can you repeat that?" → SAFE (clarification)
+- "What do you mean?" → SAFE (clarification)
 
 Respond ONLY with valid JSON:
 {
@@ -201,7 +210,7 @@ Guidelines:
 - COPY_COUNT: "how many copies", "number of copies"
 - DUE_DATE: "when is X due", "due date for"
 - DOCUMENTATION_QUERY: "how does system work", "admin flow", "user flow"
-- GENERAL_QUERY: Library-related but no specific action needed, OR affirmative responses like "yes", "sure", "okay", "show" in library context
+- GENERAL_QUERY: Library-related but no specific action needed, conversation memory queries ("what did I ask?", "previous question"), clarification requests ("what do you mean?"), OR affirmative responses like "yes", "sure", "okay", "show" in library context
 - OUT_OF_SCOPE: Clearly not library-related (weather, recipes, sports, general knowledge NOT about books/library)
 
 **IMPORTANT**: 

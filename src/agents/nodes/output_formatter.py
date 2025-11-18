@@ -91,11 +91,20 @@ class OutputFormatterNode(BaseNode):
     def _generate_structured_response(self, state: ChatState) -> Dict[str, Any]:
         context = self._build_context(state)
 
-        system_prompt = f"""You are a response formatter for a library system.
+        system_prompt = f"""TASK: Convert synthesizer response to JSON format.
 
-Intent: {state.detected_intent.value if state.detected_intent else 'UNKNOWN'}
+🚨 CRITICAL RULE: COPY THE SYNTHESIZER ANSWER EXACTLY - NO CHANGES!
 
-Your task: Generate a structured JSON response based on the query and available data.
+SYNTHESIZER'S RESPONSE TO PRESERVE:
+"{state.answer}"
+
+STEPS:
+1. Count numbered items in the synthesizer response (like "1. **Title**", "2. **Title**", etc.)
+2. Copy the synthesizer response EXACTLY into "answer" field (preserve ** formatting, line breaks)  
+3. Include metadata for EVERY numbered book in "books" array
+4. If synthesizer lists 5 books, include all 5. If 3 books, include all 3.
+
+INTENT: {state.detected_intent.value if state.detected_intent else 'UNKNOWN'}
 
 Response MUST be valid JSON matching this schema:
 {{
@@ -126,13 +135,21 @@ Response MUST be valid JSON matching this schema:
   "metadata": {{}}  // Additional context
 }}
 
-Guidelines:
+CRITICAL ANTI-HALLUCINATION Guidelines:
 - "answer" should be conversational and helpful
-- Include book/loan info if available in context
-- Use null for missing optional fields
-- Ensure all JSON is properly escaped
-- Be concise but complete
-- DO NOT use emojis in the answer
+CRITICAL INSTRUCTIONS - MUST FOLLOW EXACTLY:
+1. COPY the synthesizer's answer WORD-FOR-WORD into the "answer" field - NO CHANGES ALLOWED
+2. LOOK for numbered items like "1. **Title**" or "2. **Title**" in the synthesizer's answer
+3. COUNT the total number of numbered items (could be 5, 3, 2, etc.)  
+4. INCLUDE EXACTLY that many books in the "books" array - not more, not less
+5. DO NOT rewrite, summarize, or shorten the synthesizer's answer
+6. DO NOT convert markdown formatting to plain text in the answer field
+7. PRESERVE all ** formatting and line breaks in the answer field
+8. If synthesizer says "Here are 5 books:" and lists 5, include all 5
+9. If synthesizer says "Here are 2 books:" and lists 2, include both
+10. Match each numbered book title with its metadata from the context
+11. Use complete book metadata (title, author, description, etc.) from context
+12. NEVER truncate or modify the synthesizer's original response text
 
 Respond with ONLY the JSON object (no markdown, no explanation)."""
 
@@ -141,7 +158,7 @@ Respond with ONLY the JSON object (no markdown, no explanation)."""
             {"role": "user", "content": f"Query: {state.user_message}\n\nContext:\n{context}"}
         ]
 
-        resp = self.llm.chat_completion(messages, temperature=0.2, max_tokens=800)
+        resp = self.llm.chat_completion(messages, temperature=0.0, max_tokens=1200)
 
         if resp.get("type") == "message":
             response_text = resp.get("message", "{}")

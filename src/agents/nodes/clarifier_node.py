@@ -41,11 +41,18 @@ class ClarifierNode(BaseNode):
             )
 
             if rephrase_result["can_proceed"]:
-                log.info(f"[Clarifier] Rephrased query: {rephrase_result['rephrased_query']}")
+                rephrased_query = rephrase_result["rephrased_query"]
+                log.info(f"[Clarifier] Rephrased query: {rephrased_query}")
+                
+                # Extract information from the rephrased query to update state
+                from src.agents.nodes.router import extract_title
+                extracted_title = extract_title(rephrased_query)
+                
                 return NodeOutput.parse_obj({
                     "needs_clarification": False,
                     "clarify_prompts": [],
-                    "rephrased_query": rephrase_result["rephrased_query"]
+                    "rephrased_query": rephrased_query,
+                    "title": extracted_title if extracted_title else state.title
                 })
             else:
                 prompts = self._generate_clarification_prompts(
@@ -119,8 +126,14 @@ Intent: {intent.value}
 Missing Fields: {', '.join(missing_fields)}
 
 Your task: Check if the conversation history contains information to fill the missing fields.
-If yes, rephrase the query to include that information.
-If no, indicate that clarification is needed.
+
+Special handling for contextual queries:
+- If query is "how many copies" and history mentions a book, add that book title
+- If query lacks title but history discusses a specific book, include that book
+- Look for book titles, authors, or subjects mentioned in recent conversation
+
+If context is found, enhance the query with that information.
+If no relevant context exists, indicate clarification is needed.
 
 Respond ONLY with JSON:
 {{
@@ -132,13 +145,14 @@ Respond ONLY with JSON:
             messages = [{"role": "system", "content": system_prompt}]
 
             if chat_history:
-                for msg in chat_history[-6:]:
+                # Include more conversation history for better context
+                for msg in chat_history[-10:]:
                     if isinstance(msg, dict) and "role" in msg and "content" in msg:
                         messages.append(msg)
 
             messages.append({"role": "user", "content": f"Current query: {query}"})
 
-            resp = self.llm.chat_completion(messages, temperature=0.3, max_tokens=150)
+            resp = self.llm.chat_completion(messages, temperature=0.3, max_tokens=200)
 
             if resp.get("type") == "message":
                 result = json.loads(resp.get("message", "{}"))
@@ -193,13 +207,27 @@ Respond ONLY with JSON:
 
             context_str = ", ".join(context_parts) if context_parts else "None"
 
+            # Check for contextual queries that need conversation history
+            conversation_context = ""
+            if state.conversation_history:
+                # Extract book mentions from recent conversation
+                recent_history = state.conversation_history[-4:]  # Last 4 messages
+                conversation_context = "\n".join([
+                    f"{msg.get('role', 'user')}: {msg.get('content', '')}"
+                    for msg in recent_history
+                ])
+
             system_prompt = f"""You are a query enhancement expert for semantic search.
 
 Intent: {intent.value}
 Extracted Info: {context_str}
 
+Recent Conversation:
+{conversation_context}
+
 Your task: Rephrase the query to be more specific and searchable.
-- Add extracted information
+- Add extracted information from current query
+- Use conversation context for incomplete queries (e.g., "how many copies" -> "how many copies of 1984")
 - Expand abbreviations
 - Make implicit information explicit
 - Keep it concise (max 2 sentences)
@@ -216,7 +244,7 @@ Respond ONLY with JSON:
                 {"role": "user", "content": f"Query: {query}"}
             ]
 
-            resp = self.llm.chat_completion(messages, temperature=0.2, max_tokens=100)
+            resp = self.llm.chat_completion(messages, temperature=0.2, max_tokens=150)
 
             if resp.get("type") == "message":
                 result = json.loads(resp.get("message", "{}"))

@@ -48,26 +48,26 @@ class SQLClient:
     def get_available_copies_by_title(self, title: str) -> int:
         sql = """
             SELECT COUNT(*)
-            FROM BookAvailbility BA
-            JOIN Books B ON BA.BookId = B.Id
-            WHERE B.Title = ? AND BA.IsAvailable = 1 AND BA.IsDeleted = 0
+            FROM BookAvailability BA
+            JOIN Book B ON BA.BookId = B.Id
+            WHERE B.Title = ? AND BA.IsAvailable = 1 AND (BA.IsDeleted = 0 OR BA.IsDeleted IS NULL)
         """
         try:
             return int(self._scalar(sql, (title,)) or 0)
-        except Exception:
+        except Exception as e:
             logger.exception("get_available_copies_by_title failed")
             return 0
 
     def get_total_copies_by_title(self, title: str) -> int:
         sql = """
             SELECT COUNT(*)
-            FROM BookAvailbility BA
-            JOIN Books B ON BA.BookId = B.Id
-            WHERE B.Title = ? AND BA.IsDeleted = 0
+            FROM BookAvailability BA
+            JOIN Book B ON BA.BookId = B.Id
+            WHERE B.Title = ? AND (BA.IsDeleted = 0 OR BA.IsDeleted IS NULL)
         """
         try:
             return int(self._scalar(sql, (title,)) or 0)
-        except Exception:
+        except Exception as e:
             logger.exception("get_total_copies_by_title failed")
             return 0
 
@@ -76,7 +76,7 @@ class SQLClient:
             sql = """
                 SELECT Id, DueDate, BookId, UserId
                 FROM Reservation
-                WHERE UserId = ? AND BookId IN (SELECT Id FROM Books WHERE Title = ?)
+                WHERE UserId = ? AND BookId IN (SELECT Id FROM Book WHERE Title = ?)
                 AND StatusId != 3
             """
             with self._connect() as conn:
@@ -93,7 +93,7 @@ class SQLClient:
             sql = """
                 SELECT Id, DueDate, BookId, UserId
                 FROM Reservation
-                WHERE BookId IN (SELECT Id FROM Books WHERE Title = ?) AND StatusId != 3
+                WHERE BookId IN (SELECT Id FROM Book WHERE Title = ?) AND StatusId != 3
             """
             with self._connect() as conn:
                 cur = conn.cursor()

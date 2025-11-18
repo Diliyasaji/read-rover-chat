@@ -3,8 +3,10 @@ from typing import List, Dict, Any, Set, Optional
 
 from src.core.logger import get_logger
 from src.agents.state import ChatState
+from src.agents.intents import UserIntent
 from src.adapters.azure_openai import AzureOpenAIClient
 from src.adapters.tools import list_tools_for_prompt, TOOLS
+from src.core.cache import get_cache
 
 log = get_logger(__name__)
 
@@ -19,13 +21,15 @@ SYSTEM_PROMPT = (
     "2) Final answer:\n"
     '{\"action\": \"answer\", \"content\": \"<text>\", \"sources\": []}\n\n'
 
-    "RULES:\n"
-    "- If the Router marked the query as OUT-OF-SCOPE, return a final answer explaining scope.\n"
-    "- If Vector search results or SQL query results are already provided in context, DO NOT call tools. Generate final answer directly using the provided data.\n"
-    "- DO NOT call the same tool twice.\n"
-    "- If a tool returns empty, zero, or error → stop and produce final answer.\n"
-    "- JSON ONLY. No plain text.\n"
-    "- DO NOT include emojis in responses.\n"
+    "CRITICAL RULES:\n"
+    "- ONLY use information from provided tool results - DO NOT invent or add books not in the results\n"
+    "- If Router marked query as OUT-OF-SCOPE, return final answer explaining scope\n"
+    "- If Vector/SQL results provided, use ONLY that data - DO NOT call additional tools\n"
+    "- DO NOT call the same tool twice\n"
+    "- If tool returns empty/zero/error → stop and produce final answer\n"
+    "- JSON ONLY. No plain text or explanatory text outside JSON\n"
+    "- DO NOT include emojis in responses\n"
+    "- NEVER fabricate book titles, authors, or details not in tool results\n"
 )
 
 
@@ -181,8 +185,73 @@ class SynthesizerNode:
 
         return "I couldn't find the information you're looking for. Could you please provide more details or rephrase your question?"
 
+    def _handle_conversation_history_query(self, state: ChatState, messages: List[Dict[str, Any]]) -> ChatState:
+        """Handle conversation memory queries like 'what did I ask earlier?'"""
+        log.info("[Synthesizer] Handling conversation history query")
+        
+        # Add specific instructions for conversation history
+        history_prompt = """The user is asking about their conversation history or previous questions. 
+        
+Review the conversation context provided and give them a helpful summary of what they asked before.
+
+Focus on:
+- Book titles they mentioned
+- Types of searches they made  
+- Recommendations they requested
+- Availability checks they performed
+
+Be conversational and helpful. If they asked about specific books, mention those books by name.
+
+Respond with JSON only:
+{"action": "answer", "content": "Here's what you asked earlier: [summary]", "sources": []}"""
+
+        messages.append({"role": "system", "content": history_prompt})
+        messages.append({"role": "user", "content": state.user_message})
+        
+        try:
+            resp = self.llm.chat_completion(
+                messages,
+                tools=[],
+                tool_choice="none", 
+                temperature=0.3,
+                max_tokens=200
+            )
+            
+            if resp.get("type") == "message":
+                raw = resp.get("message", "")
+                try:
+                    js = self._parse_json(raw)
+                    if js.get("action") == "answer":
+                        state.answer = js.get("content", "I can help you review our conversation history.")
+                        log.info(f"[Synthesizer] Final answer:\n{state.answer}")
+                    else:
+                        state.answer = raw
+                except:
+                    state.answer = raw
+            else:
+                state.answer = "I can help you review what you asked earlier. Could you be more specific?"
+                
+        except Exception as e:
+            log.error(f"[Synthesizer] Error handling conversation history: {e}")
+            state.answer = "I can help you review our conversation. What specifically would you like to know about what you asked before?"
+        
+        state.tool_results = []
+        return state
+
     def process(self, state: ChatState) -> ChatState:
         log.info("[Synthesizer] Starting")
+        
+        # Check cache for simple queries (greetings, common questions)
+        cache = get_cache()
+        intent_str = state.detected_intent.value if state.detected_intent else "UNKNOWN"
+        
+        # Only cache simple, deterministic responses
+        cacheable_intents = [UserIntent.GREETING, UserIntent.OUT_OF_SCOPE]
+        if state.detected_intent in cacheable_intents and hasattr(state, 'user_message'):
+            cached_response = cache.get(state.user_message, intent_str)
+            if cached_response:
+                state.answer = cached_response
+                return state
 
         if state.needs_clarification and state.clarify_prompts:
             log.info("[Synthesizer] Returning clarification prompts to user")
@@ -201,26 +270,25 @@ class SynthesizerNode:
 
             context_str = "\n".join(context) if context else "Query is not about library/books"
 
-            system_msg = f"""You are ReadRover, a helpful library assistant.
+            system_msg = f"""You are ReadRover, a strict professional library assistant focused ONLY on library services.
 
 The user's query was identified as out-of-scope or violated content guidelines.
 
 Context:
 {context_str}
 
-Your task:
-1. Politely explain why you cannot help with this specific request
-2. Redirect them to library-related topics you CAN help with
-3. Be friendly and encouraging
-4. Keep it brief (2-3 sentences max)
-5. DO NOT use emojis
+STRICT INSTRUCTIONS:
+1. NEVER acknowledge, congratulate, or respond to personal announcements (lottery wins, birthdays, marriages, etc.)
+2. NEVER use words like "congratulations", "happy", "wonderful", "great news", etc.
+3. DO NOT engage with off-topic content in any way
+4. Immediately redirect to library services using neutral, professional language
+5. Use template: "I'm here to help with library books and services. How can I assist you with our collection?"
+6. Keep response under 30 words
+7. Be completely neutral and professional
 
-Examples:
-- For non-English: "I can only communicate in English. Please ask me about library books or services in English!"
-- For off-topic: "I'm here to help with library books and services. What can I assist you with regarding our collection?"
-- For greetings misclassified: Just respond naturally
+FORBIDDEN responses: Any acknowledgment of personal news, congratulations, or emotional reactions
 
-Respond naturally without mentioning technical terms like 'out of scope' or 'guardrails'. DO NOT include emojis in your response."""
+REQUIRED response format: Direct library service redirection only."""
 
             messages = [
                 {"role": "system", "content": system_msg},
@@ -228,7 +296,7 @@ Respond naturally without mentioning technical terms like 'out of scope' or 'gua
             ]
 
             try:
-                resp = self.llm.chat_completion(messages, temperature=0.7, max_tokens=150)
+                resp = self.llm.chat_completion(messages, temperature=0.2, max_tokens=60)
                 if resp.get("type") == "message":
                     state.answer = resp.get("message", "I can only help with library and book-related queries.")
                 else:
@@ -241,6 +309,19 @@ Respond naturally without mentioning technical terms like 'out of scope' or 'gua
             return state
 
         messages = self._build_initial_messages(state)
+        
+        # Check if this is a conversation history query with no tools needed
+        is_conversation_query = (
+            state.detected_intent == UserIntent.GENERAL_QUERY and
+            hasattr(state, 'selected_tools') and
+            (not state.selected_tools or len(state.selected_tools) == 0) and
+            state.conversation_history and len(state.conversation_history) > 0
+        )
+        
+        if is_conversation_query:
+            # Handle conversation history queries directly
+            return self._handle_conversation_history_query(state, messages)
+        
         schemas = list_tools_for_prompt()
         tool_results = []
         called = set()
@@ -251,7 +332,7 @@ Respond naturally without mentioning technical terms like 'out of scope' or 'gua
                 tools=schemas,
                 tool_choice="auto",
                 temperature=0.0,
-                max_tokens=250,
+                max_tokens=400,
             )
         except Exception:
             state.answer = "Internal LLM error."
@@ -316,8 +397,12 @@ Respond naturally without mentioning technical terms like 'out of scope' or 'gua
             messages.append({
                 "role": "system",
                 "content": (
-                    "Now produce final answer.\n"
-                    "STRICT JSON ONLY:\n"
+                    "FINAL ANSWER GENERATION - CRITICAL CONSTRAINTS:\n"
+                    "1. Use ONLY the book data from tool results above - DO NOT add any other books\n"
+                    "2. If user asks 'which is best among these', refer only to books mentioned in previous tool results\n"
+                    "3. DO NOT invent, substitute, or add any book titles not in the tool results\n"
+                    "4. If no tool results available, say you need more information\n\n"
+                    "RESPOND WITH STRICT JSON ONLY:\n"
                     '{\"action\": \"answer\", \"content\": \"<text>\", \"sources\": []}'
                 )
             })
@@ -328,7 +413,7 @@ Respond naturally without mentioning technical terms like 'out of scope' or 'gua
                     tools=[],
                     tool_choice="none",
                     temperature=0.0,
-                    max_tokens=300,
+                    max_tokens=500,
                 )
             except Exception:
                 state.answer = "Failed to produce final answer."
@@ -351,6 +436,11 @@ Respond naturally without mentioning technical terms like 'out of scope' or 'gua
             if js.get("action") == "answer":
                 state.answer = js.get("content", "")
                 state.tool_results = tool_results
+                
+                # Cache simple responses
+                if state.detected_intent in cacheable_intents and state.answer and hasattr(state, 'user_message'):
+                    cache.set(state.user_message, state.answer, str(state.detected_intent), ttl_seconds=300)
+                
                 return state
 
             if js.get("action") == "call_tool":
@@ -364,4 +454,9 @@ Respond naturally without mentioning technical terms like 'out of scope' or 'gua
 
         state.answer = "Tool loop limit reached."
         state.tool_results = tool_results
+        
+        # Cache simple responses for future queries
+        if state.detected_intent in cacheable_intents and hasattr(state, 'answer') and state.answer and hasattr(state, 'user_message'):
+            cache.set(state.user_message, state.answer, str(state.detected_intent), ttl_seconds=300)
+        
         return state

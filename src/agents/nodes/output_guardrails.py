@@ -41,6 +41,23 @@ class OutputGuardrailsNode(BaseNode):
 
         if not validation_result["valid"]:
             log.warning(f"[OutputGuardrails]  Validation failed: {validation_result['reason']}")
+            
+            # For book search with results, be more lenient - allow the original response
+            if (state.detected_intent in [UserIntent.BOOK_SEARCH, UserIntent.BOOK_RECOMMENDATION]):
+                if (hasattr(state, 'vector_search_results') and state.vector_search_results and len(state.vector_search_results) > 0):
+                    log.info("[OutputGuardrails] Overriding validation failure for book search with valid vector results")
+                    return NodeOutput.parse_obj({
+                        "output_validated": True,
+                        "output_validation_reason": "Overridden for book search with valid results"
+                    })
+                # Also check for any search confidence
+                elif hasattr(state, 'search_confidence') and state.search_confidence and state.search_confidence > 0.2:
+                    log.info("[OutputGuardrails] Overriding validation failure for book search with search confidence")
+                    return NodeOutput.parse_obj({
+                        "output_validated": True,
+                        "output_validation_reason": "Overridden for book search with search confidence"
+                    })
+            
             return NodeOutput.parse_obj({
                 "output_validated": False,
                 "output_validation_reason": validation_result["reason"],
@@ -61,21 +78,24 @@ class OutputGuardrailsNode(BaseNode):
         tool_results: list
     ) -> dict:
         try:
-            system_prompt = f"""You are a LENIENT response validation expert for ReadRover library system.
+            system_prompt = f"""You are a VERY LENIENT response validation expert for ReadRover library system.
 
 Detected Intent: {detected_intent.value}
 
-**VALIDATION RULES (Be lenient, only fail for serious issues):**
+**VALIDATION RULES (Only fail for serious violations):**
 
-1. **LANGUAGE:** Response in English (allow book titles in original language)
-2. **SCOPE:** Response about books/library (block completely off-topic like weather, cooking)
-3. **INTENT:** Response addresses user's query (doesn't need to be perfect)
-4. **HALLUCINATION:** Don't invent specific data not in tool_results
+1. **LANGUAGE:** Response must be in English 
+2. **SCOPE:** Response must be about books/library topics
+3. **INTENT:** Response addresses the user's query appropriately
+4. **DATA ACCURACY:** Only flag if completely fabricated data with no basis
 
-**VALIDATION APPROACH:**
-- Be LENIENT - Only fail for serious issues
-- Accept helpful, on-topic responses even if incomplete
-- Focus on blocking: wrong language, completely off-topic, invented data
+**SPECIAL HANDLING:**
+- BOOK_SEARCH/BOOK_RECOMMENDATION: If tool results contain book data, responses using that data are VALID
+- BOOK_AVAILABILITY: Responses based on availability data are VALID
+- Allow natural language presentation of tool data (summaries, reformatting are OK)
+- Only reject if response is completely off-topic or in wrong language
+
+**BE VERY LENIENT - APPROVE UNLESS CLEARLY WRONG**
 
 Respond with JSON:
 {{
@@ -97,7 +117,7 @@ Is this response valid for the detected intent?"""
                 {"role": "user", "content": user_prompt}
             ]
 
-            resp = self.llm.chat_completion(messages, temperature=0.0, max_tokens=200)
+            resp = self.llm.chat_completion(messages, temperature=0.0, max_tokens=50)
 
             if resp.get("type") == "message":
                 message_content = resp.get("message", "").strip()
