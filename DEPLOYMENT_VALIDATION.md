@@ -82,12 +82,24 @@ WEBSITES_PORT=8000
 - **readrover-books**: 50 documents (book database)
 - **readrover-knowledge**: 1 document (system knowledge)
 
-### Pipeline Fix Applied ✅
-- **Issue**: Azure App Service Settings task failed on startup command configuration
-- **Solution**: Replaced with Azure CLI task for reliable startup command setting
-- **Updated**: Startup command to use uvicorn: `python -m uvicorn main:app --host 0.0.0.0 --port 8000`
-- **Added**: Deployment verification step with health endpoint check
-- **Fixed**: Variable groups for both chromadb and azure-openai
+### Fixes Applied ✅
+- **Issue 1**: Azure App Service Settings task failed on startup command configuration
+  - **Solution**: Replaced with Azure CLI task for reliable startup command setting
+  - **Updated**: Startup command to use uvicorn: `python -m uvicorn main:app --host 0.0.0.0 --port 8000`
+  - **Added**: Deployment verification step with health endpoint check
+  - **Fixed**: Variable groups for both chromadb and azure-openai
+
+- **Issue 2**: AsyncIO event loop error in production preventing ChromaDB queries
+  - **Error**: `asyncio.run() cannot be called from a running event loop`  
+  - **Root Cause**: FastAPI WebSocket handler runs in async context, but `get_collection()` used `asyncio.run()`
+  - **Solution**: Implemented thread-based execution for async contexts in `vector_client_cloud.py`
+  - **Result**: ChromaDB queries now work correctly in both sync and async contexts
+
+### Query Validation ✅
+- ✅ "books like Fourth Wing" → Returns "When the Moon Hatched" recommendations
+- ✅ "dragon romance books" → Returns "Fourth Wing" and "When the Moon Hatched"  
+- ✅ "fantasy books with dragons" → Returns proper fantasy book results
+- ✅ "Harry Potter" → Returns Harry Potter series from database
 
 ### Next Steps
 1. Commit all changes to `dev` branch

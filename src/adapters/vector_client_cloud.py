@@ -66,7 +66,25 @@ async def get_or_create_collection(name: str) -> Dict[str, Any]:
 def get_collection(name: str) -> str:
     """Get collection ID for sync operations"""
     import asyncio
-    return asyncio.run(get_or_create_collection(name))["id"]
+    import threading
+    
+    try:
+        loop = asyncio.get_running_loop()
+        def run_in_thread():
+            new_loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(new_loop)
+            try:
+                return new_loop.run_until_complete(get_or_create_collection(name))["id"]
+            finally:
+                new_loop.close()
+        
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor() as executor:
+            future = executor.submit(run_in_thread)
+            return future.result()
+            
+    except RuntimeError:
+        return asyncio.run(get_or_create_collection(name))["id"]
 
 # -------------------------------------------------------------
 # QUERY OPERATION
@@ -82,7 +100,7 @@ def query(collection_name: str, embedding: List[float], n_results: int = 3) -> D
             "n_results": n_results
         }
         
-        with httpx.Client() as client:
+        with httpx.Client(timeout=30.0) as client:
             response = client.post(url, json=payload, headers=_get_headers())
             response.raise_for_status()
             return response.json()
@@ -108,7 +126,7 @@ def upsert(collection_name: str, ids: List[str], embeddings: List[List[float]],
             "metadatas": metadatas or [{} for _ in ids]
         }
         
-        with httpx.Client() as client:
+        with httpx.Client(timeout=30.0) as client:
             response = client.post(url, json=payload, headers=_get_headers())
             response.raise_for_status()
             return {"status": "ok", "count": len(ids)}
@@ -125,7 +143,7 @@ def health_check() -> Dict[str, Any]:
     try:
         url = f"{_get_base_url()}/collections"
         
-        with httpx.Client() as client:
+        with httpx.Client(timeout=30.0) as client:
             response = client.get(url, headers=_get_headers())
             response.raise_for_status()
             collections = response.json()

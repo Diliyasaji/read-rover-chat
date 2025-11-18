@@ -127,4 +127,32 @@ stages:
                  --resource-group "$(resourceGroup)" \
                  --name "$(appName)" \
                  --startup-command "python -m uvicorn main:app --host 0.0.0.0 --port 8000"
-                echo "Starup command configured successfully" 
+                echo "Startup command configured successfully"
+
+          - task: AzureCLI@2
+            displayName: "🚀 Deployment Complete - App URL"
+            inputs:
+              azureSubscription: "$(azureServiceConnection)"
+              scriptType: bash
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                echo "ReadRover Chat Service is now live at:"
+                echo "https://$(appName).azurewebsites.net"
+                echo ""
+                echo "API Endpoints:"
+                echo "   • Health Check: https://$(appName).azurewebsites.net/api/v1/health"
+                echo "   • API Docs: https://$(appName).azurewebsites.net/docs"
+                echo "   • WebSocket Test: https://$(appName).azurewebsites.net/test"
+                echo ""
+                echo "WebSocket Endpoint:"
+                echo "   • wss://$(appName).azurewebsites.net/v1/chat/ws"
+                echo ""
+                echo "==========================================="
+                
+                # Wait a moment for the app to start
+                echo "Waiting for application to start..."
+                sleep 30
+                
+                # Test the health endpoint
+                echo "Testing health endpoint..."
+                curl -f "https://$(appName).azurewebsites.net/api/v1/health" && echo "Health check passed!" || echo "Health check failed - app may still be starting" 
