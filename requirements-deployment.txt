@@ -24,10 +24,9 @@ python-dotenv==1.2.1
 # Azure OpenAI
 openai==2.7.2
 
-# ChromaDB for cloud (minimal installation)
-# Note: Use --no-deps flag and install only essential chromadb components
+# ChromaDB for cloud (HTTP-only, no SQLite dependencies)
+# Using httpx for direct API calls - no chromadb package needed
 requests==2.32.5
-httpx==0.28.1
 numpy<2.0.0
 # LangGraph and LangChain
 langchain-core==1.0.4

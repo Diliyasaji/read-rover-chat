@@ -1,5 +1,6 @@
 """
 Deployment-friendly ChromaDB client that avoids SQLite dependencies
+Version: 2.0 - Updated for Azure deployment compatibility
 """
 
 import os
