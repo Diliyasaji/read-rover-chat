@@ -195,8 +195,8 @@ async def websocket_chat(websocket: WebSocket):
                 state = graph.run(state)
                 
                 answer = state.answer or "Sorry, I could not generate a response."
-                
-                log.info(f"[WebSocket] Answer to send ({len(answer)} chars):\n{answer}")
+                title=state.title or "Untitled Response"
+                log.info(f"[WebSocket] Answer to send ({len(answer)} chars):\n{answer} title: {title}")
                 log.info(f"[WebSocket] Formatted response available: {hasattr(state, 'formatted_response') and state.formatted_response is not None}")
                 
                 session_manager.append_message(session_id, "assistant", answer)
@@ -220,6 +220,7 @@ async def websocket_chat(websocket: WebSocket):
                     "type": "response",
                     "query": query,
                     "answer": answer,
+                    "title": title,
                     "formatted_response": state.formatted_response if hasattr(state, 'formatted_response') else None,
                     "suggestions": suggestions,
                     "visited_nodes": state.visited_nodes,
