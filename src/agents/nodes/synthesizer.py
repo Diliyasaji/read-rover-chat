@@ -1,4 +1,5 @@
 import json
+import re
 from typing import List, Dict, Any, Set, Optional
 
 from src.core.logger import get_logger
@@ -56,6 +57,93 @@ class SynthesizerNode:
     def __init__(self, llm: Optional[AzureOpenAIClient] = None):
         self.llm = llm or AzureOpenAIClient()
         self.max_tool_calls = 3
+
+    def _extract_book_titles_from_answer(self, answer: str) -> Set[str]:
+        """Extract potential book titles mentioned in the answer."""
+        titles = set()
+        
+        # Pattern 1: Books in emphasis (markdown bold/italic or quotes)
+        for match in re.finditer(r'[*_"\']([^*_"\'\n]{3,80})[*_"\']', answer):
+            titles.add(match.group(1).strip())
+        
+        # Pattern 2: "Title by Author" format
+        for match in re.finditer(r'([A-Z][^.!?\n]{2,80})\s+by\s+[A-Z][a-z]+', answer):
+            titles.add(match.group(1).strip())
+        
+        # Pattern 3: Numbered lists "1. Title"
+        for match in re.finditer(r'\\d+\\.\\s+([A-Z][^\\n.!?]{2,60}?)(?:\\s+by|\\n|$)', answer):
+            title = match.group(1).strip()
+            # Filter out generic phrases
+            if not any(kw in title.lower() for kw in ['here are', 'based on', 'you might', 'i recommend']):
+                titles.add(title)
+        
+        return titles
+    
+    def _verify_books_in_results(self, mentioned_titles: Set[str], state: ChatState) -> bool:
+        """Verify all mentioned book titles exist in tool results or vector search results."""
+        if not mentioned_titles:
+            return True  # No books mentioned
+        
+        available_titles = set()
+        
+        # Extract titles from vector search results
+        if hasattr(state, 'vector_search_results') and state.vector_search_results:
+            for result in state.vector_search_results:
+                metadata = result.get('metadata', {})
+                title = metadata.get('title', '')
+                if title:
+                    available_titles.add(title.lower().strip())
+        
+        # Extract titles from SQL query results
+        if hasattr(state, 'sql_query_results') and state.sql_query_results:
+            results = state.sql_query_results
+            if isinstance(results, dict):
+                # Handle various SQL result formats
+                if 'books' in results:
+                    for book in results['books']:
+                        if isinstance(book, dict) and 'title' in book:
+                            available_titles.add(book['title'].lower().strip())
+                elif 'title' in results:
+                    available_titles.add(results['title'].lower().strip())
+        
+        # Extract titles from tool results
+        if hasattr(state, 'tool_results') and state.tool_results:
+            for tool_result in state.tool_results:
+                if isinstance(tool_result, dict):
+                    for tool_name, data in tool_result.items():
+                        if isinstance(data, dict):
+                            if 'results' in data:
+                                for item in data.get('results', []):
+                                    if isinstance(item, dict) and 'title' in item:
+                                        available_titles.add(item['title'].lower().strip())
+                            elif 'title' in data:
+                                available_titles.add(data['title'].lower().strip())
+        
+        log.info(f"[Synthesizer] Verification: Mentioned={mentioned_titles}, Available={available_titles}")
+        
+        # If we have data sources (vector/SQL/tools), verify mentions
+        if available_titles:
+            # Check if all mentioned titles are in available titles
+            for mentioned in mentioned_titles:
+                mentioned_lower = mentioned.lower().strip()
+                # Very lenient fuzzy match: check if any available title contains or is contained in mentioned title
+                # Also allow partial matches (at least 3 chars overlap)
+                found = any(
+                    mentioned_lower in avail or 
+                    avail in mentioned_lower or
+                    any(word in avail for word in mentioned_lower.split() if len(word) > 3)
+                    for avail in available_titles
+                )
+                if not found:
+                    log.warning(f"[Synthesizer] HALLUCINATION: Book '{mentioned}' not found in results")
+                    return False
+        else:
+            # No data sources available - this is the real hallucination case
+            log.warning(f"[Synthesizer] HALLUCINATION: Mentioned books {mentioned_titles} but no data sources")
+            return False
+        
+        log.info("[Synthesizer] Verification PASSED: All mentioned books found in results")
+        return True
 
     def _build_initial_messages(self, state: ChatState) -> List[Dict[str, Any]]:
         ctx = []
@@ -153,6 +241,10 @@ class SynthesizerNode:
 
         if out.get("error"):
             return True
+        
+        # Check for clarification needed (multiple matches)
+        if out.get("needs_clarification"):
+            return False  # Not empty - has clarification message
 
         if tool_name.startswith("sql"):
             if out.get("total_count") == 0:
@@ -277,51 +369,28 @@ Respond with JSON only:
             return state
 
         if state.out_of_scope or not state.guardrail_passed:
-            log.info("[Synthesizer] Generating response for rejected/out-of-scope query")
+            log.info("[Synthesizer] Generating deterministic response for rejected/out-of-scope query")
 
-            context = []
-            if state.guardrail_reason:
-                context.append(f"Rejection reason: {state.guardrail_reason}")
-            if state.guardrail_category:
-                context.append(f"Category: {state.guardrail_category}")
-
-            context_str = "\n".join(context) if context else "Query is not about library/books"
-
-            system_msg = f"""You are ReadRover, a strict professional library assistant focused ONLY on library services.
-
-The user's query was identified as out-of-scope or violated content guidelines.
-
-Context:
-{context_str}
-
-STRICT INSTRUCTIONS:
-1. NEVER acknowledge, congratulate, or respond to personal announcements (lottery wins, birthdays, marriages, etc.)
-2. NEVER use words like "congratulations", "happy", "wonderful", "great news", etc.
-3. DO NOT engage with off-topic content in any way
-4. Immediately redirect to library services using neutral, professional language
-5. Use template: "I'm here to help with library books and services. How can I assist you with our collection?"
-6. Keep response under 30 words
-7. Be completely neutral and professional
-
-FORBIDDEN responses: Any acknowledgment of personal news, congratulations, or emotional reactions
-
-REQUIRED response format: Direct library service redirection only."""
-
-            messages = [
-                {"role": "system", "content": system_msg},
-                {"role": "user", "content": state.user_message}
-            ]
-
-            try:
-                resp = self.llm.chat_completion(messages, temperature=0.2, max_tokens=60)
-                if resp.get("type") == "message":
-                    state.answer = resp.get("message", "I can only help with library and book-related queries.")
-                else:
-                    state.answer = "I can only help with library and book-related queries."
-            except Exception as e:
-                log.error(f"LLM error for out-of-scope: {e}")
-                state.answer = "I'm here to help with library books and services. How can I assist you?"
-
+            # Deterministic response based on category - NO LLM to prevent hallucination
+            category = getattr(state, 'guardrail_category', 'unknown').lower()
+            
+            if category == 'non_english':
+                state.answer = "I can only respond to queries in English. How can I help you with library books or services?"
+            elif category == 'inappropriate':
+                state.answer = "I'm here to help with library books and services. How can I assist you with our collection?"
+            elif category == 'harmful':
+                state.answer = "I'm here to help with library books and services. How can I assist you with our collection?"
+            elif category == 'sql_injection':
+                state.answer = "I'm here to help with library books and services. How can I assist you with our collection?"
+            else:
+                # Default for off_topic and unknown
+                state.answer = "I'm here to help with library books and services. How can I assist you with our collection?"
+            
+            # Cache the deterministic response
+            if hasattr(state, 'user_message'):
+                intent_str = state.detected_intent.value if state.detected_intent else "OUT_OF_SCOPE"
+                cache.set(state.user_message, intent_str, state.answer)
+            
             state.tool_results = []
             return state
 
@@ -367,7 +436,18 @@ REQUIRED response format: Direct library service redirection only."""
 
             if js.get("action") == "answer":
                 state.answer = js.get("content", "")
-                log.info(f"[Synthesizer] Final answer:\n{state.answer}")
+                log.info(f"[Synthesizer] Direct answer (no tools): {state.answer[:100]}")
+                
+                # Anti-hallucination check for direct answers
+                # If book search/recommendation intent but no tool results, block suggestions
+                if state.detected_intent in [UserIntent.BOOK_SEARCH, UserIntent.BOOK_RECOMMENDATION]:
+                    if not tool_results and not hasattr(state, 'vector_search_results'):
+                        # Check if answer mentions specific books
+                        mentioned_titles = self._extract_book_titles_from_answer(state.answer)
+                        if mentioned_titles:
+                            log.warning(f"[Synthesizer] HALLUCINATION: Direct answer mentions books {mentioned_titles} without data")
+                            state.answer = "I couldn't find books matching that description in our collection. Could you provide more details like the title, author, or genre?"
+                
                 return state
 
             if js.get("action") != "call_tool":
@@ -453,6 +533,16 @@ REQUIRED response format: Direct library service redirection only."""
             if js.get("action") == "answer":
                 state.answer = js.get("content", "")
                 state.tool_results = tool_results
+                
+                # Anti-hallucination check: Verify mentioned books exist in results
+                if state.detected_intent in [UserIntent.BOOK_SEARCH, UserIntent.BOOK_RECOMMENDATION]:
+                    mentioned_titles = self._extract_book_titles_from_answer(state.answer)
+                    if mentioned_titles:
+                        log.info(f"[Synthesizer] Extracted titles from answer: {mentioned_titles}")
+                        if not self._verify_books_in_results(mentioned_titles, state):
+                            log.warning("[Synthesizer] HALLUCINATION DETECTED: Answer mentions books not in results")
+                            state.answer = "I couldn't find books matching that description in our collection. Could you provide more details like the title, author, or genre?"
+                            return state
                 
                 # Cache simple responses
                 if state.detected_intent in cacheable_intents and state.answer and hasattr(state, 'user_message'):

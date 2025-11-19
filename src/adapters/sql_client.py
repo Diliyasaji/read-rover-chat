@@ -46,27 +46,56 @@ class SQLClient:
             return row[0] if row else None
 
     def get_available_copies_by_title(self, title: str) -> int:
-        sql = """
+        """Get available copies. Returns count for exact match, or -1 if multiple partial matches."""
+        # First try exact match
+        sql_exact = """
             SELECT COUNT(*)
             FROM BookAvailability BA
             JOIN Book B ON BA.BookId = B.Id
             WHERE B.Title = ? AND BA.IsAvailable = 1 AND (BA.IsDeleted = 0 OR BA.IsDeleted IS NULL)
         """
         try:
-            return int(self._scalar(sql, (title,)) or 0)
+            exact_count = int(self._scalar(sql_exact, (title,)) or 0)
+            if exact_count > 0:
+                return exact_count
+            
+            # If no exact match, try partial match with LIKE
+            sql_partial = """
+                SELECT COUNT(*)
+                FROM BookAvailability BA
+                JOIN Book B ON BA.BookId = B.Id
+                WHERE B.Title LIKE ? AND BA.IsAvailable = 1 AND (BA.IsDeleted = 0 OR BA.IsDeleted IS NULL)
+            """
+            partial_count = int(self._scalar(sql_partial, (f'%{title}%',)) or 0)
+            return partial_count
+            
         except Exception as e:
             logger.exception("get_available_copies_by_title failed")
             return 0
 
     def get_total_copies_by_title(self, title: str) -> int:
-        sql = """
+        """Get total copies. Returns count for exact or partial match."""
+        # First try exact match
+        sql_exact = """
             SELECT COUNT(*)
             FROM BookAvailability BA
             JOIN Book B ON BA.BookId = B.Id
             WHERE B.Title = ? AND (BA.IsDeleted = 0 OR BA.IsDeleted IS NULL)
         """
         try:
-            return int(self._scalar(sql, (title,)) or 0)
+            exact_count = int(self._scalar(sql_exact, (title,)) or 0)
+            if exact_count > 0:
+                return exact_count
+            
+            # If no exact match, try partial match
+            sql_partial = """
+                SELECT COUNT(*)
+                FROM BookAvailability BA
+                JOIN Book B ON BA.BookId = B.Id
+                WHERE B.Title LIKE ? AND (BA.IsDeleted = 0 OR BA.IsDeleted IS NULL)
+            """
+            return int(self._scalar(sql_partial, (f'%{title}%',)) or 0)
+            
         except Exception as e:
             logger.exception("get_total_copies_by_title failed")
             return 0
@@ -119,3 +148,21 @@ class SQLClient:
         except Exception:
             logger.exception("get_active_loans_for_reader failed or not available")
             return None
+    
+    def get_matching_titles(self, partial_title: str) -> List[Dict[str, Any]]:
+        """Get all book titles matching partial search for clarification."""
+        sql = """
+            SELECT DISTINCT B.Title, B.Author, B.Id
+            FROM Book B
+            WHERE B.Title LIKE ?
+            ORDER BY B.Title
+        """
+        try:
+            with self._connect() as conn:
+                cur = conn.cursor()
+                cur.execute(sql, (f'%{partial_title}%',))
+                rows = cur.fetchall()
+                return [{'title': r[0], 'author': r[1], 'book_id': r[2]} for r in rows]
+        except Exception as e:
+            logger.exception("get_matching_titles failed")
+            return []

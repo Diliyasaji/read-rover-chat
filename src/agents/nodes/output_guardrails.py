@@ -153,30 +153,24 @@ Is this response valid for the detected intent?"""
             return {"valid": True, "reason": f"Validation error: {str(e)}"}
 
     def _generate_fallback_response(self, intent: UserIntent, reason: str) -> str:
-        try:
-            system_prompt = f"""You are ReadRover, a helpful library assistant.
-
-The response validation failed for intent: {intent.value}
-Reason: {reason}
-
-Generate a brief, helpful fallback message (2-3 sentences) that:
-1. Acknowledges the issue politely
-2. Asks the user for clarification or more details
-3. Stays positive and encouraging
-
-Do not mention technical terms like 'validation' or 'intent'. Be natural and conversational."""
-
-            messages = [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": f"Generate a fallback message for {intent.value}"}
-            ]
-
-            resp = self.llm.chat_completion(messages, temperature=0.7, max_tokens=100)
-
-            if resp.get("type") == "message":
-                return resp.get("message", "I'm having trouble with that request. Could you please rephrase your question?")
-
-        except Exception as e:
-            log.error(f"Error generating fallback: {e}")
-
-        return "I'm having trouble with that request. Could you please rephrase your question?"
+        """Generate deterministic fallback responses - NO LLM to prevent hallucination."""
+        
+        # Deterministic templates based on intent
+        fallback_templates = {
+            UserIntent.BOOK_SEARCH: "I couldn't find books matching that description in our collection. Could you provide more details like the title, author, or genre?",
+            UserIntent.BOOK_RECOMMENDATION: "I'd be happy to recommend books. Could you tell me what genre or topics interest you?",
+            UserIntent.BOOK_AVAILABILITY: "I need the book title to check availability. Which book are you interested in?",
+            UserIntent.COPY_COUNT: "I need the book title to check how many copies are available. Which book would you like to know about?",
+            UserIntent.DUE_DATE: "I need your user ID and book information to check due dates. Could you provide those details?",
+            UserIntent.LOAN_HISTORY: "I need your user ID to check your loan history. Could you provide that?",
+            UserIntent.RENEW_BOOK: "I need your user ID and the book title to process a renewal. Could you provide those details?",
+            UserIntent.DOCUMENTATION_QUERY: "I can help with library system information. What would you like to know?",
+            UserIntent.LIBRARY_POLICY: "I can help with library policies. What specific policy are you asking about?",
+            UserIntent.GREETING: "Hello! How can I assist you with library books and services today?",
+            UserIntent.GENERAL_QUERY: "I'm here to help with library books and services. Could you please provide more details?",
+            UserIntent.OUT_OF_SCOPE: "I'm here to help with library books and services. How can I assist you with our collection?",
+        }
+        
+        response = fallback_templates.get(intent, "I'm having trouble with that request. Could you please rephrase your question?")
+        log.info(f"[OutputGuardrails] Using deterministic fallback for {intent.value}: {response}")
+        return response

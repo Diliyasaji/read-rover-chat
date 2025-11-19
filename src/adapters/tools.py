@@ -60,6 +60,32 @@ def tool_sql_get_availability(args: Dict[str, Any]) -> Dict[str, Any]:
     try:
         available = sql_client.get_available_copies_by_title(title)
         total = sql_client.get_total_copies_by_title(title)
+        
+        # If no results, check for partial matches and suggest clarification
+        if total == 0:
+            matching_books = sql_client.get_matching_titles(title)
+            if len(matching_books) > 1:
+                # Multiple matches found - need clarification
+                titles_list = [f"'{b['title']}' by {b['author']}" for b in matching_books[:5]]
+                return {
+                    "title": title,
+                    "available_count": 0,
+                    "total_count": 0,
+                    "needs_clarification": True,
+                    "matching_books": matching_books,
+                    "clarification_message": f"I found {len(matching_books)} books matching '{title}': {', '.join(titles_list)}. Which one are you interested in?"
+                }
+            elif len(matching_books) == 1:
+                # Single match - use it
+                exact_title = matching_books[0]['title']
+                available = sql_client.get_available_copies_by_title(exact_title)
+                total = sql_client.get_total_copies_by_title(exact_title)
+                return {
+                    "title": exact_title,
+                    "author": matching_books[0]['author'],
+                    "available_count": int(available),
+                    "total_count": int(total)
+                }
 
         return {
             "title": title,
