@@ -1,3 +1,4 @@
+# Python
 venv/
 env/
 .venv/
@@ -5,17 +6,53 @@ __pycache__/
 *.pyc
 *.pyo
 *.pyd
-.env
-.env.local
-.DS_Store
-Thumbs.db
-.vscode/
-.idea/
-*.log
 *.egg-info/
 dist/
 build/
-chroma/
+.pytest_cache/
+
+# Environment variables
 .env
+.env.local
+.env.*.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# Databases
+chroma/
 *.sqlite3
+*.db
 *.bin
+
+# Temporary files
+*.tmp
+*.temp
+temp/
+tmp/
+
+# Test artifacts
+test_*.py
+*_test.py
+check_*.py
+debug_*.py
+
+# Documentation drafts
+*_DRAFT.md
+*_TODO.md
+
+# Build artifacts
+*.zip
+*.tar.gz

@@ -30,13 +30,14 @@ def test_chat_tool_answer(mock_llm):
     """
     Simulate LLM producing a final answer (no tool calls).
     """
-    mock_llm.return_value = '''
-    {
-        "action": "answer",
-        "content": "Hi! This is a test.",
-        "sources": []
+    mock_llm.return_value = {
+        "type": "message",
+        "message": '''{
+            "action": "answer",
+            "content": "Hi! This is a test.",
+            "sources": []
+        }'''
     }
-    '''
 
     r = client.post("/v1/chat", json={"query": "Hello"})
     assert r.status_code == 200
@@ -53,21 +54,22 @@ def test_chat_tool_call_flow(mock_llm):
     """
 
     mock_llm.side_effect = [
-        '''
         {
-            "action": "call_tool",
-            "tool": "sql_get_copy_count",
-            "args": {"title": "Dune"}
-        }
-        ''',
-
-        '''
+            "type": "message",
+            "message": '''{
+                "action": "call_tool",
+                "tool": "sql_get_copy_count",
+                "args": {"title": "Dune"}
+            }'''
+        },
         {
-            "action": "answer",
-            "content": "There are 3 copies available.",
-            "sources": ["sql"]
+            "type": "message",
+            "message": '''{
+                "action": "answer",
+                "content": "There are 3 copies available.",
+                "sources": ["sql"]
+            }'''
         }
-        '''
     ]
 
     r = client.post("/v1/chat", json={"query": "How many copies of Dune?"})

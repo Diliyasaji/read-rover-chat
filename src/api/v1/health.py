@@ -35,10 +35,10 @@ async def get_health():
         }
     except Exception as e:
         logger.exception("Azure OpenAI health check failed")
-        azure = {"status": "unhealthy", "error": str(e)}
+        azure_status = {"status": "unhealthy", "error": str(e)}
 
     overall = "healthy"
-    if chroma.get("status") != "healthy" or azure["status"] != "healthy":
+    if chroma_health.get("status") != "healthy" or azure_status["status"] != "healthy":
         overall = "degraded"
 
     return SystemStatus(
@@ -47,8 +47,8 @@ async def get_health():
         version=settings.app_version,
         timestamp=datetime.utcnow(),
         components={
-            "chroma": chroma,
-            "azure_openai": azure,
+            "chroma": chroma_health,
+            "azure_openai": azure_status,
         }
     )
 
