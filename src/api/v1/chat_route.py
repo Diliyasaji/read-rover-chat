@@ -21,9 +21,6 @@ from src.adapters.sql_client import SQLClient
 router = APIRouter()
 log = get_logger(__name__)
 
-# ---------------------------------------------------------
-# Unified Global Services
-# ---------------------------------------------------------
 
 session_manager = SessionManager(expiry_seconds=60 * 60 * 3, max_messages=50)
 agent_graph = build_graph()
@@ -32,10 +29,6 @@ llm_client = AzureOpenAIClient()
 sql_client = SQLClient()
 suggestion_engine = SuggestionEngine(llm_client, sql_client)
 
-
-# =========================================================
-#  REST: Unified /chat Route
-# =========================================================
 
 @router.post("/chat")
 async def chat(request: Request):
@@ -48,14 +41,12 @@ async def chat(request: Request):
 
     log.info(f"Query received: {query[:120]} | mode={mode}")
 
-    # ========== Session Setup ==========
     session_id = session_manager.ensure_session(
         session_id=body.get("session_id"),
         user_id=body.get("user_id")
     )
     session_manager.append_message(session_id, "user", query)
 
-    # ========== MODE 1: SIMPLE RAG ==========
     if mode == "rag":
         result = rag_graph.invoke({
             "query": query,
@@ -78,7 +69,6 @@ async def chat(request: Request):
             "detected_intent": None
         }
 
-    # ========== MODE 2: FULL AGENT PIPELINE ==========
     conversation_history = session_manager.get_llm_ready_messages(session_id)[:-1]
 
     state = ChatState(
@@ -124,10 +114,6 @@ async def chat(request: Request):
     }
 
 
-# =========================================================
-# Session Management Endpoints
-# =========================================================
-
 @router.get("/chat/sessions")
 async def chat_sessions():
     return {
@@ -164,10 +150,6 @@ async def cleanup_sessions():
     session_manager.cleanup_expired()
     return {"message": "Expired sessions cleaned up"}
 
-
-# =========================================================
-#  WebSocket Chat (Streaming + Agent Pipeline)
-# =========================================================
 
 @router.websocket("/chat/ws")
 async def websocket_chat(ws: WebSocket):
@@ -216,7 +198,6 @@ async def websocket_chat(ws: WebSocket):
                 "query": query
             }))
 
-            # ========== STREAMING MODE IF mode=rag_stream ==========
             if mode == "rag_stream":
                 full = ""
                 for chunk in ask_stream(query, session_id):
@@ -236,7 +217,6 @@ async def websocket_chat(ws: WebSocket):
                 }))
                 continue
 
-            # ========== AGENT MODE ==========
             conversation_history = session_manager.get_llm_ready_messages(session_id)[:-1]
 
             state = ChatState(
