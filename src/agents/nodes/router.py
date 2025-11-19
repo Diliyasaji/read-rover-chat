@@ -65,8 +65,8 @@ def extract_book_id(text: str) -> Optional[str]:
     return m.group(1) if m else None
 
 
-def extract_reader_id(text: str) -> Optional[str]:
-    m = re.search(r'reader\s*id\s*(\d+)', text, flags=re.I)
+def extract_user_id(text: str) -> Optional[str]:
+    m = re.search(r'(?:reader|user)\s*id\s*(\d+)', text, flags=re.I)
     return m.group(1) if m else None
 
 
@@ -120,7 +120,7 @@ class RouterNode(BaseNode):
             
             title = extract_title(text)
             book_id = extract_book_id(text)
-            reader_id = extract_reader_id(text)
+            user_id = extract_user_id(text)
             
             if existing_intent == "OUT_OF_SCOPE":
                 log.info("[RouterNode] Honoring OUT_OF_SCOPE from Input Guardrails")
@@ -140,7 +140,7 @@ class RouterNode(BaseNode):
                     "detected_intent": existing_intent,
                     "title": title,
                     "book_id": book_id,
-                    "reader_id": reader_id,
+                    "user_id": user_id,
                     "description": None if title else text,
                     "out_of_scope": False,
                 })
@@ -154,7 +154,7 @@ class RouterNode(BaseNode):
 
         title = extract_title(text)
         book_id = extract_book_id(text)
-        reader_id = extract_reader_id(text)
+        user_id = extract_user_id(text)
 
         rule_intent = None
         if any(k in t_low for k in ["copies of", "how many copies", "copy count"]):
@@ -178,7 +178,7 @@ class RouterNode(BaseNode):
             library_keywords = ["book", "library", "read", "borrow", "loan", "reserve", "author", "title"]
             has_library_context = any(kw in t_low for kw in library_keywords)
 
-            if not has_library_context and title is None and book_id is None and reader_id is None:
+            if not has_library_context and title is None and book_id is None and user_id is None:
                 return NodeOutput.parse_obj({
                     "detected_intent": INTENT_OOS,
                     "out_of_scope": True,
@@ -190,7 +190,7 @@ class RouterNode(BaseNode):
             "detected_intent": final_intent,
             "title": title,
             "book_id": book_id,
-            "reader_id": reader_id,
-            "description": None if title else text,
+            "user_id": user_id,
+            "description": text,
             "out_of_scope": False,
         })

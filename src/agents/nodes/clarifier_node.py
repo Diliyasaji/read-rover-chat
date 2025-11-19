@@ -99,9 +99,9 @@ class ClarifierNode(BaseNode):
                 return ["category_or_description"]
 
         if state.detected_intent == UserIntent.DUE_DATE:
-            has_any = state.reader_id or state.title
+            has_any = state.user_id or state.title
             if not has_any:
-                return ["reader_id_or_title"]
+                return ["user_id_or_title"]
 
         return missing
 

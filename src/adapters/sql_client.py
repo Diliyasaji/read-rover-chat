@@ -48,8 +48,8 @@ class SQLClient:
     def get_available_copies_by_title(self, title: str) -> int:
         sql = """
             SELECT COUNT(*)
-            FROM BookAvailability BA
-            JOIN Book B ON BA.BookId = B.Id
+            FROM BookAvailbility BA
+            JOIN Books B ON BA.BookId = B.Id
             WHERE B.Title = ? AND BA.IsAvailable = 1 AND BA.IsDeleted = 0
         """
         try:
@@ -61,8 +61,8 @@ class SQLClient:
     def get_total_copies_by_title(self, title: str) -> int:
         sql = """
             SELECT COUNT(*)
-            FROM BookAvailability BA
-            JOIN Book B ON BA.BookId = B.Id
+            FROM BookAvailbility BA
+            JOIN Books B ON BA.BookId = B.Id
             WHERE B.Title = ? AND BA.IsDeleted = 0
         """
         try:
@@ -71,38 +71,38 @@ class SQLClient:
             logger.exception("get_total_copies_by_title failed")
             return 0
 
-    def get_due_date_for_reader_title(self, reader_id: str, title: str) -> Optional[Dict[str, Any]]:
+    def get_due_date_for_user_title(self, user_id: str, title: str) -> Optional[Dict[str, Any]]:
         try:
             sql = """
-                SELECT LoanId, DueDate, BookId, ReaderId
-                FROM Loans
-                WHERE ReaderId = ? AND BookId IN (SELECT Id FROM Book WHERE Title = ?)
-                AND Returned = 0
+                SELECT Id, DueDate, BookId, UserId
+                FROM Reservation
+                WHERE UserId = ? AND BookId IN (SELECT Id FROM Books WHERE Title = ?)
+                AND StatusId != 3
             """
             with self._connect() as conn:
                 cur = conn.cursor()
-                cur.execute(sql, (reader_id, title))
+                cur.execute(sql, (user_id, title))
                 rows = cur.fetchall()
-                return [dict(LoanId=r[0], DueDate=str(r[1]), BookId=r[2], ReaderId=r[3]) for r in rows]
+                return [dict(ReservationId=r[0], DueDate=str(r[1]), BookId=r[2], UserId=r[3]) for r in rows]
         except Exception:
-            logger.exception("get_due_date_for_reader_title not available or failed")
-            return None
+            logger.exception("get_due_date_for_user_title failed")
+            return []
 
     def get_due_date_by_title(self, title: str) -> Optional[List[Dict[str, Any]]]:
         try:
             sql = """
-                SELECT LoanId, DueDate, BookId, ReaderId
-                FROM Loans
-                WHERE BookId IN (SELECT Id FROM Book WHERE Title = ?) AND Returned = 0
+                SELECT Id, DueDate, BookId, UserId
+                FROM Reservation
+                WHERE BookId IN (SELECT Id FROM Books WHERE Title = ?) AND StatusId != 3
             """
             with self._connect() as conn:
                 cur = conn.cursor()
                 cur.execute(sql, (title,))
                 rows = cur.fetchall()
-                return [dict(LoanId=r[0], DueDate=str(r[1]), BookId=r[2], ReaderId=r[3]) for r in rows]
+                return [dict(ReservationId=r[0], DueDate=str(r[1]), BookId=r[2], UserId=r[3]) for r in rows]
         except Exception:
-            logger.exception("get_due_date_by_title not available or failed")
-            return None
+            logger.exception("get_due_date_by_title failed")
+            return []
 
     def get_active_loans_for_reader(self, reader_id: str) -> Optional[List[Dict[str, Any]]]:
         try:

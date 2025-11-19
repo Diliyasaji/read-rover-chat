@@ -18,7 +18,7 @@ class ChatState(BaseModel):
     author: Optional[str] = None
     category: Optional[str] = None
     description: Optional[str] = None
-    reader_id: Optional[str] = None
+    user_id: Optional[str] = None
     book_id: Optional[str] = None
     out_of_scope: bool = False
     retry_count: Optional[int] = 0

@@ -45,10 +45,9 @@ class ToolExecutorNode(BaseNode):
             selected_tools.append("vector_search")
 
         elif intent == UserIntent.BOOK_AVAILABILITY:
+            selected_tools.append("vector_search")
             if state.title:
                 selected_tools.append("sql_get_availability")
-            else:
-                selected_tools.append("vector_search")
 
         elif intent == UserIntent.COPY_COUNT:
             if state.title:

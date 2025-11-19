@@ -112,6 +112,7 @@
                         fullAnswer += "\n";
                         if (book.description) fullAnswer += `   ${book.description}\n`;
                         if (book.category) fullAnswer += `   Category: ${book.category}\n`;
+                        if (book.image_url) fullAnswer += `   ![Book Cover](${book.image_url})\n`;
                         fullAnswer += "\n";
                     });
                 }
