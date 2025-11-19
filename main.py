@@ -1,3 +1,4 @@
+"""Main entry point - Version 2.0.0"""
 import uvicorn
 import os
 import sys
