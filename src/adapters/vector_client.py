@@ -81,6 +81,33 @@ def query(collection_name: str, embedding, n_results=3):
         logger.error(f"Query failed on collection '{collection_name}': {e}")
         raise
 
+def query_collection_by_text(collection_name: str, text: str, embed_fn, top_k: int = 5):
+    """
+    Query collection using text (convenience wrapper).
+    Args:
+        collection_name: Name of the collection
+        text: Text query to embed and search
+        embed_fn: Function to generate embeddings (e.g., llm_client.embed_texts)
+        top_k: Number of results to return
+    """
+    try:
+        # Generate embedding using provided function
+        embeddings = embed_fn([text])
+        embedding_vector = embeddings[0] if isinstance(embeddings, list) else embeddings
+        
+        # Query the collection
+        results = query(collection_name, embedding_vector, n_results=top_k)
+        
+        # Flatten results for easier consumption
+        return {
+            "documents": results.get("documents", [[]])[0],
+            "metadatas": results.get("metadatas", [[]])[0],
+            "distances": results.get("distances", [[]])[0],
+        }
+    except Exception as e:
+        logger.error(f"query_collection_by_text failed: {e}")
+        raise
+
 # -------------------------------------------------------------
 # HEALTH CHECK
 # -------------------------------------------------------------
